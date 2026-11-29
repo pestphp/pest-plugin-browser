@@ -161,26 +161,29 @@ it('may serve a streamed response that closes two output buffers', function (): 
     $page->assertScript("async () => (await fetch('/closed-twice')).text()", 'first,second');
 });
 
-it('keeps earlier test output when a streamed response closes two output buffers', function (): void {
+it('keeps earlier test output when a streamed response flushes after closing two output buffers', function (): void {
     Route::get('/', fn (): string => '<div>Home</div>');
-    Route::get('/closed-twice', fn (): StreamedResponse => response()->stream(
+    Route::get('/flushed-after-closing', fn (): StreamedResponse => response()->stream(
         function (): void {
             echo 'first,';
             ob_end_flush();
             ob_end_flush();
-            echo 'second';
+            echo 'second,';
+            ob_flush();
+            flush();
+            echo 'third';
         },
         200,
         ['Content-Type' => 'text/plain'],
     ));
 
-    echo 'é';
+    echo 'earlier';
 
     $page = visit('/');
 
-    $page->assertScript("async () => (await fetch('/closed-twice')).text()", 'first,second');
+    $page->assertScript("async () => (await fetch('/flushed-after-closing')).text()", 'first,second,third');
 
-    $this->expectOutputString('é');
+    $this->expectOutputString('earlier');
 });
 
 it('may serve a streamed response that discards and closes the output buffer', function (): void {
