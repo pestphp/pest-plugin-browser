@@ -19,7 +19,7 @@ trait MakesElementAssertions
     public function assertFocused(string $selector): Webpage
     {
         $isFocused = $this->guessLocator($selector)->evaluateAll(
-            'elements => elements.includes(document.activeElement)',
+            'elements => elements.some(element => element.getRootNode().activeElement === element)',
         );
 
         expect($isFocused)->toBeTrue("Expected element [{$selector}] to be focused on the page [{$this->initialUrl}], but it was not.");
@@ -33,7 +33,7 @@ trait MakesElementAssertions
     public function assertNotFocused(string $selector): Webpage
     {
         $isNotFocused = $this->guessLocator($selector)->evaluateAll(
-            'elements => !elements.includes(document.activeElement)',
+            'elements => !elements.some(element => element.getRootNode().activeElement === element)',
         );
 
         expect($isNotFocused)->toBeTrue("Expected element [{$selector}] not to be focused on the page [{$this->initialUrl}], but it was.");
