@@ -8,6 +8,7 @@ use Amp\Websocket\Client\WebsocketConnection;
 use Amp\Websocket\WebsocketMessage;
 use Generator;
 use Pest\Browser\Exceptions\PlaywrightOutdatedException;
+use Pest\Browser\Support\JavaScriptSerializer;
 use PHPUnit\Framework\ExpectationFailedException;
 use RuntimeException;
 use Throwable;
@@ -42,6 +43,13 @@ final class Client
     private array $stacks = [];
 
     /**
+     * Ids of the binding call resolutions sent for browser reports, whose responses are skipped.
+     *
+     * @var array<string, true>
+     */
+    private array $reportResolutions = [];
+
+    /**
      * Returns the current client instance.
      */
     public static function instance(): self
@@ -55,9 +63,18 @@ final class Client
 
     /**
      * Connects to the Playwright server.
+     *
+     * A connection the server has closed is replaced, together with the browsers
+     * launched on it, so one lost connection fails only the test that was using it.
      */
     public function connectTo(string $url): void
     {
+        if ($this->websocketConnection?->isClosed() === true) {
+            $this->websocketConnection = null;
+
+            Playwright::forget();
+        }
+
         if (! $this->websocketConnection instanceof WebsocketConnection) {
             $browser = Playwright::defaultBrowserType()->toPlaywrightName();
 
@@ -108,8 +125,23 @@ final class Client
 
         while (true) {
             $responseJson = $this->fetch($this->websocketConnection);
+            $decoded = json_decode($responseJson, true);
+
+            if (is_array($decoded) && $this->handleInternalMessage($decoded)) {
+                continue;
+            }
+
             /** @var array{id: string|null, params: array{add: string|null}, error: array{error: array{message: string|null}}, errorDetails: array{customErrorMessage: string|null}} $response */
-            $response = json_decode($responseJson, true);
+            $response = $decoded;
+
+            // A response addressed to another request was stranded by a generator
+            // abandoned before its final frame was read — a caller that returns on
+            // a __create__ event, such as querySelector() or evaluateHandle(), leaves
+            // its response unconsumed. Processing it here would desynchronize the
+            // stream, and an error in that stranded response would fail this command.
+            if (isset($response['id']) && $response['id'] !== $requestId) {
+                continue;
+            }
 
             if (isset($response['error']['error']['message'])) {
                 $message = $response['error']['error']['message'];
@@ -226,6 +258,55 @@ final class Client
     }
 
     /**
+     * Consumes the messages the client handles itself: browser reports and their resolutions.
+     *
+     * @param  array<mixed>  $message
+     */
+    private function handleInternalMessage(array $message): bool
+    {
+        $id = $message['id'] ?? null;
+
+        if (is_string($id) && isset($this->reportResolutions[$id])) {
+            unset($this->reportResolutions[$id]);
+
+            return true;
+        }
+
+        $params = $message['params'] ?? null;
+
+        if (($message['method'] ?? null) !== '__create__'
+            || ! is_array($params)
+            || ($params['type'] ?? null) !== 'BindingCall'
+            || ! is_string($params['guid'] ?? null)
+            || ! is_array($params['initializer'] ?? null)
+            || ($params['initializer']['name'] ?? null) !== InitScript::BINDING_NAME) {
+            return false;
+        }
+
+        $initializer = $params['initializer'];
+        $frameGuid = is_array($initializer['frame'] ?? null) ? ($initializer['frame']['guid'] ?? null) : null;
+        $entry = JavaScriptSerializer::parseValue(is_array($initializer['args'] ?? null) ? ($initializer['args'][0] ?? null) : null);
+
+        if (is_string($frameGuid) && is_array($entry)) {
+            /** @var array<string, mixed> $entry */
+            BrowserLogCollector::add($frameGuid, $entry);
+        }
+
+        $requestId = uniqid();
+        $this->reportResolutions[$requestId] = true;
+
+        $this->websocketConnection?->sendText((string) json_encode([
+            'id' => $requestId,
+            'guid' => $params['guid'],
+            'method' => 'resolve',
+            'params' => ['result' => JavaScriptSerializer::serializeArgument(null)],
+            'metadata' => ['timeout' => $this->timeout],
+        ]));
+
+        return true;
+    }
+
+    /**
      * Fetches the response from the Playwright server.
      */
     private function fetch(WebsocketConnection $client): string
@@ -236,7 +317,13 @@ final class Client
         // that response has neither an `error` nor an `id`, so execute() would keep
         // waiting on a connection that can never answer, at full CPU.
         if (! $message instanceof WebsocketMessage) {
-            throw new RuntimeException('The Playwright server closed the connection unexpectedly.');
+            $closeInfo = $client->getCloseInfo();
+
+            throw new RuntimeException(sprintf(
+                'The Playwright server closed the connection unexpectedly (code %d: %s).',
+                $closeInfo->getCode(),
+                $closeInfo->getReason(),
+            ));
         }
 
         return (string) $message->read();

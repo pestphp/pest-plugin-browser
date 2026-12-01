@@ -12,27 +12,22 @@ use Pest\Plugins\Parallel;
 beforeEach(function (): void {
     $this->originalTraceMode = Playwright::traceMode();
     $this->originalShouldOpenTraces = Playwright::shouldOpenTraces();
-    $this->originalParatest = $_SERVER['PARATEST'] ?? null;
-    $this->originalTraceGlobal = $_ENV['PEST_PARALLEL_GLOBAL_BROWSER_TRACE_MODE'] ?? null;
+    $this->originalServer = $_SERVER;
+    $this->originalEnvironment = $_ENV;
 
     Playwright::setShouldTrace(open: true, mode: TraceMode::OFF);
-    unset($_SERVER['PARATEST'], $_ENV['PEST_PARALLEL_GLOBAL_BROWSER_TRACE_MODE']);
+    unset(
+        $_SERVER['PARATEST'],
+        $_SERVER['PEST_PARALLEL_GLOBAL_BROWSER_ARGUMENTS'],
+        $_ENV['PEST_PARALLEL_GLOBAL_BROWSER_ARGUMENTS'],
+    );
 });
 
 afterEach(function (): void {
     Playwright::setShouldTrace(open: $this->originalShouldOpenTraces, mode: $this->originalTraceMode);
 
-    if ($this->originalParatest === null) {
-        unset($_SERVER['PARATEST']);
-    } else {
-        $_SERVER['PARATEST'] = $this->originalParatest;
-    }
-
-    if ($this->originalTraceGlobal === null) {
-        unset($_ENV['PEST_PARALLEL_GLOBAL_BROWSER_TRACE_MODE']);
-    } else {
-        $_ENV['PEST_PARALLEL_GLOBAL_BROWSER_TRACE_MODE'] = $this->originalTraceGlobal;
-    }
+    $_SERVER = $this->originalServer;
+    $_ENV = $this->originalEnvironment;
 });
 
 it('leaves tracing off when the argument is absent', function (): void {
@@ -172,7 +167,23 @@ it('propagates the resolved trace mode to parallel workers', function (): void {
     $arguments = new Plugin()->handleArguments(['tests/Unit/ExampleTest.php', '--parallel', '--trace=on']);
 
     expect($arguments)->toBe(['tests/Unit/ExampleTest.php', '--parallel'])
-        ->and(Parallel::getGlobal('BROWSER_TRACE_MODE'))->toBe(TraceMode::ON->value);
+        ->and(Parallel::getGlobal('BROWSER_ARGUMENTS'))->toBe('["--trace=on"]');
+
+    Playwright::setShouldTrace(open: true, mode: TraceMode::OFF);
+    $_SERVER['PARATEST'] = '1';
+
+    $workerArguments = new Plugin()->handleArguments(['tests/Unit/ExampleTest.php']);
+
+    expect($workerArguments)->toBe(['tests/Unit/ExampleTest.php'])
+        ->and(Playwright::shouldTrace())->toBeTrue()
+        ->and(Playwright::traceMode())->toBe(TraceMode::ON);
+});
+
+it('propagates a space-separated trace mode to parallel workers', function (): void {
+    $arguments = new Plugin()->handleArguments(['tests/Unit/ExampleTest.php', '--parallel', '--trace', 'on']);
+
+    expect($arguments)->toBe(['tests/Unit/ExampleTest.php', '--parallel'])
+        ->and(Parallel::getGlobal('BROWSER_ARGUMENTS'))->toBe('["--trace=on"]');
 
     Playwright::setShouldTrace(open: true, mode: TraceMode::OFF);
     $_SERVER['PARATEST'] = '1';
@@ -188,7 +199,7 @@ it('propagates --trace=off to override configured tracing in parallel workers', 
 
     new Plugin()->handleArguments(['tests/Unit/ExampleTest.php', '-p', '--trace=off']);
 
-    expect(Parallel::getGlobal('BROWSER_TRACE_MODE'))->toBe(TraceMode::OFF->value);
+    expect(Parallel::getGlobal('BROWSER_ARGUMENTS'))->toBe('["--trace=off"]');
 
     new Configuration()->trace(all: true);
     $_SERVER['PARATEST'] = '1';

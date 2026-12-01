@@ -110,6 +110,16 @@ final class Playwright
         }
 
         self::$browserTypes = [];
+
+        BrowserLogCollector::flush();
+    }
+
+    /**
+     * Forget all browsers without closing them, when their connection is already gone.
+     */
+    public static function forget(): void
+    {
+        self::$browserTypes = [];
     }
 
     /**

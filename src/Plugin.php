@@ -22,6 +22,7 @@ use Pest\Plugins\Concerns\HandleArguments;
 use Pest\Plugins\Parallel;
 use Pest\TestSuite;
 use PHPUnit\Framework\TestStatus\TestStatus;
+use PHPUnit\Util\ExcludeList;
 
 /**
  * @internal
@@ -31,9 +32,9 @@ final class Plugin implements Bootable, HandlesArguments, Terminable // @pest-ar
     use HandleArguments;
 
     /**
-     * The parallel global key used to propagate the CLI trace mode to worker processes.
+     * The global holding the arguments forwarded from a parallel run to its workers.
      */
-    private const string TRACE_MODE_GLOBAL = 'BROWSER_TRACE_MODE';
+    private const string PARALLEL_ARGUMENTS_GLOBAL = 'BROWSER_ARGUMENTS';
 
     /**
      * Indicates whether the plugin has been booted.
@@ -45,6 +46,10 @@ final class Plugin implements Bootable, HandlesArguments, Terminable // @pest-ar
      */
     public function boot(): void
     {
+        // Keep the plugin's own frames out of failure traces so a failing
+        // browser check is attributed to the user's test file, not vendor code.
+        ExcludeList::addDirectory(__DIR__);
+
         TestSuite::getInstance()
             ->tests
             ->addTestCaseMethodFilter(new UsesBrowserTestCaseMethodFilter());
@@ -77,6 +82,12 @@ final class Plugin implements Bootable, HandlesArguments, Terminable // @pest-ar
      */
     public function handleArguments(array $arguments): array
     {
+        if (Parallel::isWorker()) {
+            $arguments = [...$arguments, ...$this->parallelRunArguments()];
+        } elseif ($this->hasArgument('--parallel', $arguments) || $this->hasArgument('-p', $arguments)) {
+            Parallel::setGlobal(self::PARALLEL_ARGUMENTS_GLOBAL, json_encode($this->forwardedArguments($arguments), JSON_THROW_ON_ERROR));
+        }
+
         if ($this->hasArgument('--headed', $arguments)) {
             Playwright::headed();
 
@@ -97,12 +108,6 @@ final class Plugin implements Bootable, HandlesArguments, Terminable // @pest-ar
 
         if ($this->hasArgument('--trace', $arguments)) {
             $arguments = $this->handleTraceArgument($arguments);
-        } elseif (Parallel::isWorker()) {
-            $persistedMode = Parallel::getGlobal(self::TRACE_MODE_GLOBAL);
-
-            if (is_string($persistedMode) && ($mode = TraceMode::tryFrom($persistedMode)) instanceof TraceMode) {
-                Playwright::setShouldTrace(mode: $mode);
-            }
         }
 
         if ($this->hasArgument('--dark', $arguments)) {
@@ -200,6 +205,23 @@ final class Plugin implements Bootable, HandlesArguments, Terminable // @pest-ar
      */
     private function handleTraceArgument(array $arguments): array
     {
+        ['remaining' => $remaining, 'modes' => $modes] = $this->parseTraceArguments($arguments);
+
+        foreach ($modes as $mode) {
+            Playwright::setShouldTrace(mode: $mode);
+        }
+
+        return $remaining;
+    }
+
+    /**
+     * Parses and removes all `--trace` arguments, returning the remaining arguments and parsed modes.
+     *
+     * @param  array<int, string>  $arguments
+     * @return array{remaining: array<int, string>, modes: array<int, TraceMode|null>}
+     */
+    private function parseTraceArguments(array $arguments): array
+    {
         $arguments = array_values($arguments);
         $remaining = [];
         $modes = [];
@@ -237,15 +259,62 @@ final class Plugin implements Bootable, HandlesArguments, Terminable // @pest-ar
             $remaining[] = $argument;
         }
 
-        foreach ($modes as $mode) {
-            Playwright::setShouldTrace(mode: $mode);
+        return [
+            'remaining' => $remaining,
+            'modes' => $modes,
+        ];
+    }
+
+    /**
+     * Returns the arguments the workers need, as the workers only receive PHPUnit's.
+     *
+     * @param  array<int, string>  $arguments
+     * @return array<int, string>
+     */
+    private function forwardedArguments(array $arguments): array
+    {
+        $forwarded = [];
+
+        $index = array_search('--browser', $arguments, true);
+
+        if ($index !== false && isset($arguments[$index + 1])) {
+            $forwarded = ['--browser', $arguments[$index + 1]];
         }
 
-        if ($this->hasArgument('--parallel', $remaining) || $this->hasArgument('-p', $remaining)) {
-            Parallel::setGlobal(self::TRACE_MODE_GLOBAL, Playwright::traceMode()->value);
+        if ($this->hasArgument('--trace', $arguments)) {
+            ['modes' => $modes] = $this->parseTraceArguments($arguments);
+
+            foreach ($modes as $mode) {
+                $forwarded[] = $mode instanceof TraceMode ? '--trace='.$mode->value : '--trace';
+            }
         }
 
-        return $remaining;
+        foreach (['--dark', '--light'] as $flag) {
+            if ($this->hasArgument($flag, $arguments)) {
+                $forwarded[] = $flag;
+            }
+        }
+
+        return $forwarded;
+    }
+
+    /**
+     * Returns the arguments forwarded by the parallel run this worker belongs to.
+     *
+     * @return array<int, string>
+     */
+    private function parallelRunArguments(): array
+    {
+        $arguments = Parallel::getGlobal(self::PARALLEL_ARGUMENTS_GLOBAL);
+
+        if (! is_string($arguments)) {
+            return [];
+        }
+
+        /** @var array<int, string> $decoded */
+        $decoded = json_decode($arguments, true, 512, JSON_THROW_ON_ERROR);
+
+        return $decoded;
     }
 
     /**

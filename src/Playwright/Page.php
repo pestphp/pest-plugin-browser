@@ -16,12 +16,29 @@ use Pest\TestSuite;
 use PHPUnit\Framework\ExpectationFailedException;
 use RuntimeException;
 
+use function Amp\delay;
+
 /**
  * @internal
  */
 final class Page
 {
     use Concerns\InteractsWithPlaywright;
+
+    /**
+     * The error Chromium reports when the operating system refuses a socket with no buffer space (WSAENOBUFS on Windows, ENOBUFS elsewhere).
+     */
+    private const string NO_BUFFER_SPACE = 'net::ERR_NO_BUFFER_SPACE';
+
+    /**
+     * How many times a navigation refused with the error above is sent again.
+     */
+    private const int NO_BUFFER_SPACE_RETRIES = 2;
+
+    /**
+     * The wait in seconds before the first retry; each later retry waits one step longer.
+     */
+    private const float NO_BUFFER_SPACE_DELAY = 0.5;
 
     /**
      * The axe-core source, read on first use.
@@ -97,14 +114,27 @@ final class Page
      */
     public function goto(string $url, array $options = []): self
     {
-        $response = $this->sendMessage('goto', [
-            ...['url' => $url, 'waitUntil' => 'load'],
-            ...$options,
-        ]);
+        for ($retry = 0; ; $retry++) {
+            try {
+                $response = $this->sendMessage('goto', [
+                    ...['url' => $url, 'waitUntil' => 'load'],
+                    ...$options,
+                ]);
 
-        $this->processVoidResponse($response);
+                $this->processVoidResponse($response);
 
-        return $this;
+                return $this;
+            } catch (ExpectationFailedException $exception) {
+                // The operating system refused a socket (no buffer space), which is treated as transient,
+                // so the navigation is sent again. Any other error is thrown on its first
+                // occurrence.
+                if ($retry >= self::NO_BUFFER_SPACE_RETRIES || ! str_starts_with($exception->getMessage(), self::NO_BUFFER_SPACE.' at ')) {
+                    throw $exception;
+                }
+
+                delay(self::NO_BUFFER_SPACE_DELAY * ($retry + 1));
+            }
+        }
     }
 
     /**
@@ -262,11 +292,8 @@ final class Page
             'arg' => JavaScriptSerializer::serializeArgument($arg),
         ];
 
-        Client::instance()->execute(
-            $this->guid,
-            'waitForFunction',
-            $params
-        );
+        $response = $this->sendMessage('waitForFunction', $params);
+        $this->processVoidResponse($response);
 
         return $this;
     }
@@ -461,9 +488,10 @@ final class Page
      */
     public function consoleLogs(): array
     {
-        $consoleLogs = $this->evaluate('window.__pestBrowser.consoleLogs || []');
+        $this->flushBrowserReports();
 
         /** @var array<int, array{message: string}> $consoleLogs */
+        $consoleLogs = BrowserLogCollector::consoleLogs($this->frameGuid);
 
         return $consoleLogs;
     }
@@ -515,9 +543,10 @@ final class Page
      */
     public function javaScriptErrors(): array
     {
-        $jsErrors = $this->evaluate('window.__pestBrowser.jsErrors || []');
+        $this->flushBrowserReports();
 
         /** @var array<int, array{message: string}> $jsErrors */
+        $jsErrors = BrowserLogCollector::javaScriptErrors($this->frameGuid);
 
         return $jsErrors;
     }
@@ -600,6 +629,14 @@ final class Page
     public function isClosed(): bool
     {
         return $this->closed;
+    }
+
+    /**
+     * Round-trips to the page so reports it already sent are read off the socket.
+     */
+    private function flushBrowserReports(): void
+    {
+        $this->evaluate('() => undefined');
     }
 
     /**
