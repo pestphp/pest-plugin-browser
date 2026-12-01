@@ -732,16 +732,16 @@ final class LaravelHttpServer implements HttpServer
             unset($this->drivers[$clientId]);
         };
 
-        return new class($factory, $onDriverCreated, $onDriverClosed) implements HttpDriverFactory
+        return new readonly class($factory, $onDriverCreated, $onDriverClosed) implements HttpDriverFactory
         {
             /**
              * @param  Closure(int, HttpDriver): void  $onDriverCreated
              * @param  Closure(int): void  $onDriverClosed
              */
             public function __construct(
-                private readonly HttpDriverFactory $factory,
-                private readonly Closure $onDriverCreated,
-                private readonly Closure $onDriverClosed,
+                private HttpDriverFactory $factory,
+                private Closure $onDriverCreated,
+                private Closure $onDriverClosed,
             ) {
                 //
             }
@@ -754,14 +754,14 @@ final class LaravelHttpServer implements HttpServer
                 $driver = $this->factory->createHttpDriver($requestHandler, $errorHandler, $client);
                 ($this->onDriverCreated)($client->getId(), $driver);
 
-                return new class($driver, $this->onDriverClosed) implements HttpDriver
+                return new readonly class($driver, $this->onDriverClosed) implements HttpDriver
                 {
                     /**
                      * @param  Closure(int): void  $onDriverClosed
                      */
                     public function __construct(
-                        private readonly HttpDriver $driver,
-                        private readonly Closure $onDriverClosed,
+                        private HttpDriver $driver,
+                        private Closure $onDriverClosed,
                     ) {
                         //
                     }
