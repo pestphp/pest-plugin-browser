@@ -5,12 +5,21 @@ declare(strict_types=1);
 namespace Pest\Browser\Drivers;
 
 use Amp\ByteStream\ReadableResourceStream;
+use Amp\ByteStream\ReadableStream;
+use Amp\ByteStream\WritableStream;
+use Amp\DeferredFuture;
+use Amp\Future;
 use Amp\Http\Cookie\RequestCookie;
 use Amp\Http\Server\DefaultErrorHandler;
+use Amp\Http\Server\Driver\Client;
 use Amp\Http\Server\Driver\DefaultHttpDriverFactory;
+use Amp\Http\Server\Driver\HttpDriver;
+use Amp\Http\Server\Driver\HttpDriverFactory;
+use Amp\Http\Server\ErrorHandler;
 use Amp\Http\Server\HttpServer as AmpHttpServer;
 use Amp\Http\Server\HttpServerStatus;
 use Amp\Http\Server\Request as AmpRequest;
+use Amp\Http\Server\RequestHandler;
 use Amp\Http\Server\RequestHandler\ClosureRequestHandler;
 use Amp\Http\Server\Response;
 use Amp\Http\Server\SocketHttpServer;
@@ -57,6 +66,30 @@ final class LaravelHttpServer implements HttpServer
      * The last throwable that occurred during the server's execution.
      */
     private ?Throwable $lastThrowable = null;
+
+    /**
+     * Active HTTP drivers keyed by client identifier.
+     *
+     * @var array<int, HttpDriver>
+     */
+    private array $drivers = [];
+
+    /**
+     * The number of requests currently being handled.
+     */
+    private int $inFlightRequests = 0;
+
+    /**
+     * Monotonic counter incremented when clients connect or requests start or finish.
+     */
+    private int $activityCount = 0;
+
+    /**
+     * Deferred future resolved once all in-flight requests have completed.
+     *
+     * @var DeferredFuture<null>|null
+     */
+    private ?DeferredFuture $drainDeferred = null;
 
     /**
      * Creates a new laravel http server instance.
@@ -107,6 +140,8 @@ final class LaravelHttpServer implements HttpServer
             return;
         }
 
+        $logger = new NullLogger();
+
         // Increase the body size limit beyond Amp's 128-KiB
         // default to prevent deadlocks when reading large
         // JSON payloads in POST, PUT, and PATCH requests.
@@ -114,11 +149,13 @@ final class LaravelHttpServer implements HttpServer
         // The browser is on the same machine, so compressing a response
         // costs CPU time and saves nothing.
         $this->socket = $server = SocketHttpServer::createForDirectAccess(
-            logger: $logger = new NullLogger(),
+            logger: $logger,
             enableCompression: false,
-            httpDriverFactory: new DefaultHttpDriverFactory(
-                logger: $logger,
-                bodySizeLimit: 64 * 1024 * 1024,
+            httpDriverFactory: $this->createTrackingDriverFactory(
+                new DefaultHttpDriverFactory(
+                    logger: $logger,
+                    bodySizeLimit: 64 * 1024 * 1024,
+                ),
             ),
         );
 
@@ -147,6 +184,7 @@ final class LaravelHttpServer implements HttpServer
                 }
 
                 $this->socket = null;
+                $this->drivers = [];
             }
         }
     }
@@ -160,7 +198,13 @@ final class LaravelHttpServer implements HttpServer
             return;
         }
 
-        Execution::instance()->tick();
+        do {
+            $activityBefore = $this->activityCount;
+
+            Execution::instance()->tick();
+
+            $this->waitForInFlightRequests();
+        } while ($this->hasPendingDriverRequests() || $this->activityCount !== $activityBefore);
 
         $this->lastThrowable = null;
     }
@@ -289,6 +333,28 @@ final class LaravelHttpServer implements HttpServer
      * Handle the incoming request and return a response.
      */
     private function handleRequest(AmpRequest $request): Response
+    {
+        $this->inFlightRequests++;
+        $this->activityCount++;
+
+        try {
+            return $this->processRequest($request);
+        } finally {
+            $this->inFlightRequests--;
+            $this->activityCount++;
+
+            if ($this->inFlightRequests === 0 && $this->drainDeferred instanceof DeferredFuture) {
+                $deferred = $this->drainDeferred;
+                $this->drainDeferred = null;
+                $deferred->complete();
+            }
+        }
+    }
+
+    /**
+     * Process the incoming request through Laravel and return a response.
+     */
+    private function processRequest(AmpRequest $request): Response
     {
         GlobalState::flush();
 
@@ -650,5 +716,132 @@ final class LaravelHttpServer implements HttpServer
         parse_str($fields, $parameters);
 
         return [$parameters, $files, $uploadPaths];
+    }
+
+    /**
+     * Wrap the HTTP driver factory so active drivers and newly accepted clients are tracked.
+     */
+    private function createTrackingDriverFactory(HttpDriverFactory $factory): HttpDriverFactory
+    {
+        $onDriverCreated = function (int $clientId, HttpDriver $driver): void {
+            $this->drivers[$clientId] = $driver;
+            $this->activityCount++;
+        };
+
+        $onDriverClosed = function (int $clientId): void {
+            unset($this->drivers[$clientId]);
+        };
+
+        return new class($factory, $onDriverCreated, $onDriverClosed) implements HttpDriverFactory
+        {
+            /**
+             * @param  Closure(int, HttpDriver): void  $onDriverCreated
+             * @param  Closure(int): void  $onDriverClosed
+             */
+            public function __construct(
+                private readonly HttpDriverFactory $factory,
+                private readonly Closure $onDriverCreated,
+                private readonly Closure $onDriverClosed,
+            ) {
+                //
+            }
+
+            public function createHttpDriver(
+                RequestHandler $requestHandler,
+                ErrorHandler $errorHandler,
+                Client $client,
+            ): HttpDriver {
+                $driver = $this->factory->createHttpDriver($requestHandler, $errorHandler, $client);
+                ($this->onDriverCreated)($client->getId(), $driver);
+
+                return new class($driver, $this->onDriverClosed) implements HttpDriver
+                {
+                    /**
+                     * @param  Closure(int): void  $onDriverClosed
+                     */
+                    public function __construct(
+                        private readonly HttpDriver $driver,
+                        private readonly Closure $onDriverClosed,
+                    ) {
+                        //
+                    }
+
+                    /**
+                     * @return string[]
+                     */
+                    public function getApplicationLayerProtocols(): array
+                    {
+                        return $this->driver->getApplicationLayerProtocols();
+                    }
+
+                    public function handleClient(
+                        Client $client,
+                        ReadableStream $readableStream,
+                        WritableStream $writableStream,
+                    ): void {
+                        try {
+                            $this->driver->handleClient($client, $readableStream, $writableStream);
+                        } finally {
+                            ($this->onDriverClosed)($client->getId());
+                        }
+                    }
+
+                    public function getPendingRequestCount(): int
+                    {
+                        return $this->driver->getPendingRequestCount();
+                    }
+
+                    public function stop(): void
+                    {
+                        $this->driver->stop();
+                    }
+                };
+            }
+
+            /**
+             * @return list<string>
+             */
+            public function getApplicationLayerProtocols(): array
+            {
+                return $this->factory->getApplicationLayerProtocols();
+            }
+        };
+    }
+
+    /**
+     * Wait until all currently in-flight requests have finished.
+     */
+    private function waitForInFlightRequests(): void
+    {
+        while ($this->inFlightRequests > 0) {
+            $this->nextDrainFuture()->await();
+        }
+    }
+
+    /**
+     * Get or create the future resolved when all in-flight requests finish.
+     *
+     * @return Future<null>
+     */
+    private function nextDrainFuture(): Future
+    {
+        if (! $this->drainDeferred instanceof DeferredFuture) {
+            /** @var DeferredFuture<null> $deferred */
+            $deferred = new DeferredFuture();
+            $this->drainDeferred = $deferred;
+        }
+
+        return $this->drainDeferred->getFuture();
+    }
+
+    /**
+     * Determine whether any active HTTP driver is still reading a pending request.
+     */
+    private function hasPendingDriverRequests(): bool
+    {
+        return array_any(
+            $this->drivers,
+            fn (HttpDriver $driver): bool => $driver->getPendingRequestCount() > 0,
+        );
     }
 }
