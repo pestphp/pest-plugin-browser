@@ -129,11 +129,18 @@ final class LaravelHttpServer implements HttpServer
         // Amp writes a response's headers and its body as two writes. With
         // Nagle's algorithm on, the body waits for the browser to acknowledge
         // the headers, and the browser delays that acknowledgement.
-        $server->expose("{$this->host}:{$this->port}", (new BindContext)->withTcpNoDelay());
-        $server->start(
-            new ClosureRequestHandler($this->handleRequest(...)),
-            new DefaultErrorHandler(),
-        );
+        try {
+            $server->expose("{$this->host}:{$this->port}", (new BindContext)->withTcpNoDelay());
+            $server->start(
+                new ClosureRequestHandler($this->handleRequest(...)),
+                new DefaultErrorHandler(),
+            );
+        } catch (Throwable $throwable) {
+            // Forget the server that failed to start, so the next call starts it again.
+            $this->socket = null;
+
+            throw $throwable;
+        }
 
         foreach ($server->getServers() as $socketServer) {
             $address = $socketServer->getAddress();
