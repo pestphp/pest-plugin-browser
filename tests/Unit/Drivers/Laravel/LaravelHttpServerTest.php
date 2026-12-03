@@ -10,7 +10,10 @@ use Illuminate\Support\Facades\Context;
 use Illuminate\Support\Facades\Cookie;
 use Illuminate\Support\Facades\Event;
 use Illuminate\Support\Facades\Route;
+use Pest\Browser\Drivers\LaravelHttpServer;
+use Pest\Browser\Execution;
 use Pest\Browser\ServerManager;
+use Pest\Browser\Support\Port;
 use Symfony\Component\HttpFoundation\StreamedResponse;
 
 use function Pest\Laravel\withServerVariables;
@@ -262,4 +265,143 @@ it('forgets scoped instances when terminating the request throws', function (): 
     visit('/scoped-probe')->assertSee('500');
 
     expect(app('scoped-probe'))->toHaveCount(0);
+});
+
+it('drains a pending failing request before clearing lastThrowable on flush', function (): void {
+    $this->withoutExceptionHandling();
+
+    $handled = 0;
+    Route::get('/in-flight-failing-route', function () use (&$handled): never {
+        $handled++;
+
+        throw new RuntimeException('In-flight request failed.');
+    });
+
+    $server = new LaravelHttpServer('127.0.0.1', Port::find());
+    $server->start();
+    Execution::instance()->tick();
+
+    $client = null;
+
+    try {
+        $client = stream_socket_client("tcp://127.0.0.1:{$server->port}");
+        expect($client)->not->toBeFalse();
+        assert(is_resource($client));
+
+        fwrite(
+            $client,
+            "GET /in-flight-failing-route HTTP/1.1\r\nHost: 127.0.0.1:{$server->port}\r\nConnection: close\r\n\r\n",
+        );
+        stream_set_blocking($client, false);
+
+        $server->flush();
+
+        expect($handled)->toBe(1)
+            ->and($server->lastThrowable())->toBeNull();
+
+        // Subsequent loop turns (as in the next test) must not surface a stale exception.
+        Execution::instance()->tick();
+        Execution::instance()->tick();
+        Execution::instance()->tick();
+
+        expect($server->lastThrowable())->toBeNull();
+        $server->throwLastThrowableIfNeeded();
+    } finally {
+        if (is_resource($client)) {
+            fclose($client);
+        }
+
+        $server->stop();
+    }
+});
+
+it('waits for a suspended in-flight request to finish before clearing lastThrowable on flush', function (): void {
+    $this->withoutExceptionHandling();
+
+    Route::get('/earlier-failing-route', function (): never {
+        throw new RuntimeException('Earlier request failed.');
+    });
+
+    $server = new LaravelHttpServer('127.0.0.1', Port::find());
+    $server->start();
+    Execution::instance()->tick();
+
+    $started = false;
+    $finished = false;
+    $lastThrowableBeforeFinish = null;
+
+    Route::get('/suspended-in-flight-failing-route', function () use ($server, &$started, &$finished, &$lastThrowableBeforeFinish): never {
+        $started = true;
+
+        Execution::instance()->tick();
+        Execution::instance()->tick();
+        Execution::instance()->tick();
+
+        $lastThrowableBeforeFinish = $server->lastThrowable();
+        $finished = true;
+
+        throw new RuntimeException('Suspended request failed.');
+    });
+
+    $earlierClient = null;
+    $inFlightClient = null;
+
+    try {
+        $earlierClient = stream_socket_client("tcp://127.0.0.1:{$server->port}");
+        expect($earlierClient)->not->toBeFalse();
+        assert(is_resource($earlierClient));
+
+        fwrite(
+            $earlierClient,
+            "GET /earlier-failing-route HTTP/1.1\r\nHost: 127.0.0.1:{$server->port}\r\nConnection: close\r\n\r\n",
+        );
+        stream_set_blocking($earlierClient, false);
+
+        for ($i = 0; $i < 20 && ! $server->lastThrowable() instanceof Throwable; $i++) {
+            Execution::instance()->tick();
+        }
+
+        expect($server->lastThrowable())->toBeInstanceOf(RuntimeException::class)
+            ->and($server->lastThrowable()?->getMessage())->toBe('Earlier request failed.');
+
+        $inFlightClient = stream_socket_client("tcp://127.0.0.1:{$server->port}");
+        expect($inFlightClient)->not->toBeFalse();
+        assert(is_resource($inFlightClient));
+
+        fwrite(
+            $inFlightClient,
+            "GET /suspended-in-flight-failing-route HTTP/1.1\r\nHost: 127.0.0.1:{$server->port}\r\nAccept: application/json\r\nConnection: close\r\n\r\n",
+        );
+        stream_set_blocking($inFlightClient, false);
+
+        for ($i = 0; $i < 20 && ! $started; $i++) {
+            Execution::instance()->tick();
+        }
+
+        expect($started)->toBeTrue()
+            ->and($finished)->toBeFalse();
+
+        $server->flush();
+
+        expect($finished)->toBeTrue()
+            ->and($lastThrowableBeforeFinish)->toBeInstanceOf(RuntimeException::class)
+            ->and($lastThrowableBeforeFinish?->getMessage())->toBe('Earlier request failed.')
+            ->and($server->lastThrowable())->toBeNull();
+
+        Execution::instance()->tick();
+        Execution::instance()->tick();
+
+        expect($server->lastThrowable())->toBeNull();
+        $server->throwLastThrowableIfNeeded();
+    } finally {
+        if (is_resource($earlierClient)) {
+            fclose($earlierClient);
+        }
+
+        if (is_resource($inFlightClient)) {
+            fclose($inFlightClient);
+        }
+
+        $server->stop();
+    }
 });
