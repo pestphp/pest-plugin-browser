@@ -2,6 +2,7 @@
 
 declare(strict_types=1);
 
+use Amp\DeferredFuture;
 use Amp\Http\Server\SocketHttpServer;
 use Illuminate\Cookie\Middleware\AddQueuedCookiesToResponse;
 use Illuminate\Foundation\Http\Events\RequestHandled;
@@ -400,6 +401,143 @@ it('waits for a suspended in-flight request to finish before clearing lastThrowa
 
         if (is_resource($inFlightClient)) {
             fclose($inFlightClient);
+        }
+
+        $server->stop();
+    }
+});
+
+it('stops waiting at the deadline when a request never finishes and ignores it afterwards', function (): void {
+    $this->withoutExceptionHandling();
+
+    $started = false;
+    $finished = false;
+    $release = new DeferredFuture();
+
+    Route::get('/never-finishing-route', function () use (&$started, &$finished, $release): never {
+        $started = true;
+
+        $release->getFuture()->await();
+        $finished = true;
+
+        throw new RuntimeException('Late request failed.');
+    });
+
+    $server = new LaravelHttpServer('127.0.0.1', Port::find(), 0.3);
+    $server->start();
+    Execution::instance()->tick();
+
+    $client = null;
+
+    try {
+        $client = stream_socket_client("tcp://127.0.0.1:{$server->port}");
+        expect($client)->not->toBeFalse();
+        assert(is_resource($client));
+
+        fwrite(
+            $client,
+            "GET /never-finishing-route HTTP/1.1\r\nHost: 127.0.0.1:{$server->port}\r\nConnection: close\r\n\r\n",
+        );
+        stream_set_blocking($client, false);
+
+        for ($i = 0; $i < 20 && ! $started; $i++) {
+            Execution::instance()->tick();
+        }
+
+        expect($started)->toBeTrue();
+
+        $startedAt = hrtime(true);
+        $server->flush();
+        $elapsed = (hrtime(true) - $startedAt) / 1_000_000_000;
+
+        expect($finished)->toBeFalse()
+            ->and($elapsed)->toBeGreaterThanOrEqual(0.25)
+            ->and($elapsed)->toBeLessThan(2.0);
+
+        // The abandoned request is not waited for again by the next flush.
+        $startedAt = hrtime(true);
+        $server->flush();
+
+        expect((hrtime(true) - $startedAt) / 1_000_000_000)->toBeLessThan(0.25);
+    } finally {
+        if (! $release->isComplete()) {
+            $release->complete();
+        }
+
+        if (is_resource($client)) {
+            fclose($client);
+        }
+
+        $server->stop();
+    }
+});
+
+it('does not carry an exception from a request that finishes after the deadline into the next test', function (): void {
+    $this->withoutExceptionHandling();
+
+    $started = false;
+    $finished = false;
+    $release = new DeferredFuture();
+
+    Route::get('/late-failing-route', function () use (&$started, &$finished, $release): never {
+        $started = true;
+
+        $release->getFuture()->await();
+        $finished = true;
+
+        throw new RuntimeException('Late request failed.');
+    });
+
+    $server = new LaravelHttpServer('127.0.0.1', Port::find(), 0.2);
+    $server->start();
+    Execution::instance()->tick();
+
+    $client = null;
+
+    try {
+        $client = stream_socket_client("tcp://127.0.0.1:{$server->port}");
+        expect($client)->not->toBeFalse();
+        assert(is_resource($client));
+
+        fwrite(
+            $client,
+            "GET /late-failing-route HTTP/1.1\r\nHost: 127.0.0.1:{$server->port}\r\nAccept: application/json\r\nConnection: close\r\n\r\n",
+        );
+        stream_set_blocking($client, false);
+
+        for ($i = 0; $i < 20 && ! $started; $i++) {
+            Execution::instance()->tick();
+        }
+
+        expect($started)->toBeTrue();
+
+        // The deadline passes while the request is still running, so it is abandoned.
+        $server->flush();
+
+        expect($finished)->toBeFalse()
+            ->and($server->lastThrowable())->toBeNull();
+
+        // The next test begins; now the abandoned request finishes and fails.
+        $release->complete();
+
+        for ($i = 0; $i < 20 && ! $finished; $i++) {
+            Execution::instance()->tick();
+        }
+
+        Execution::instance()->tick();
+        Execution::instance()->tick();
+
+        expect($finished)->toBeTrue()
+            ->and($server->lastThrowable())->toBeNull();
+
+        $server->throwLastThrowableIfNeeded();
+    } finally {
+        if (! $release->isComplete()) {
+            $release->complete();
+        }
+
+        if (is_resource($client)) {
+            fclose($client);
         }
 
         $server->stop();

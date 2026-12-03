@@ -7,6 +7,7 @@ namespace Pest\Browser\Drivers;
 use Amp\ByteStream\ReadableResourceStream;
 use Amp\ByteStream\ReadableStream;
 use Amp\ByteStream\WritableStream;
+use Amp\CancelledException;
 use Amp\DeferredFuture;
 use Amp\Future;
 use Amp\Http\Cookie\RequestCookie;
@@ -24,6 +25,7 @@ use Amp\Http\Server\RequestHandler\ClosureRequestHandler;
 use Amp\Http\Server\Response;
 use Amp\Http\Server\SocketHttpServer;
 use Amp\Socket\BindContext;
+use Amp\TimeoutCancellation;
 use Closure;
 use Illuminate\Contracts\Debug\ExceptionHandler;
 use Illuminate\Contracts\Http\Kernel as HttpKernel;
@@ -52,6 +54,11 @@ use Throwable;
  */
 final class LaravelHttpServer implements HttpServer
 {
+    /**
+     * The default number of seconds `flush()` waits for pending requests to finish.
+     */
+    public const float DEFAULT_DRAIN_TIMEOUT = 5.0;
+
     /**
      * The underlying socket server instance, if any.
      */
@@ -85,6 +92,18 @@ final class LaravelHttpServer implements HttpServer
     private int $activityCount = 0;
 
     /**
+     * Incremented when a flush gives up on unfinished requests, so their late results are ignored.
+     */
+    private int $generation = 0;
+
+    /**
+     * Client identifiers of drivers whose pending requests a flush gave up on.
+     *
+     * @var array<int, true>
+     */
+    private array $abandonedDrivers = [];
+
+    /**
      * Deferred future resolved once all in-flight requests have completed.
      *
      * @var DeferredFuture<null>|null
@@ -97,6 +116,7 @@ final class LaravelHttpServer implements HttpServer
     public function __construct(
         public readonly string $host,
         public readonly int $port,
+        private readonly float $drainTimeout = self::DEFAULT_DRAIN_TIMEOUT,
     ) {
         //
     }
@@ -185,12 +205,16 @@ final class LaravelHttpServer implements HttpServer
 
                 $this->socket = null;
                 $this->drivers = [];
+                $this->abandonedDrivers = [];
             }
         }
     }
 
     /**
      * Flush pending requests and close all connections.
+     *
+     * Waits up to the drain timeout. Requests still unfinished by then are abandoned:
+     * flush stops waiting, and nothing they do later can reach the next test.
      */
     public function flush(): void
     {
@@ -198,12 +222,20 @@ final class LaravelHttpServer implements HttpServer
             return;
         }
 
+        $deadline = hrtime(true) + (int) ($this->drainTimeout * 1_000_000_000);
+
         do {
             $activityBefore = $this->activityCount;
 
             Execution::instance()->tick();
 
-            $this->waitForInFlightRequests();
+            $this->waitForInFlightRequests($deadline);
+
+            if ($this->inFlightRequests > 0 || hrtime(true) >= $deadline) {
+                $this->abandonPendingRequests();
+
+                break;
+            }
         } while ($this->hasPendingDriverRequests() || $this->activityCount !== $activityBefore);
 
         $this->lastThrowable = null;
@@ -334,19 +366,20 @@ final class LaravelHttpServer implements HttpServer
      */
     private function handleRequest(AmpRequest $request): Response
     {
+        $generation = $this->generation;
+
         $this->inFlightRequests++;
         $this->activityCount++;
 
         try {
-            return $this->processRequest($request);
+            return $this->processRequest($request, $generation);
         } finally {
-            $this->inFlightRequests--;
-            $this->activityCount++;
+            // A request abandoned by a flush was already dropped from the count.
+            if ($generation === $this->generation) {
+                $this->inFlightRequests--;
+                $this->activityCount++;
 
-            if ($this->inFlightRequests === 0 && $this->drainDeferred instanceof DeferredFuture) {
-                $deferred = $this->drainDeferred;
-                $this->drainDeferred = null;
-                $deferred->complete();
+                $this->completeDrainIfIdle();
             }
         }
     }
@@ -354,7 +387,7 @@ final class LaravelHttpServer implements HttpServer
     /**
      * Process the incoming request through Laravel and return a response.
      */
-    private function processRequest(AmpRequest $request): Response
+    private function processRequest(AmpRequest $request, int $generation): Response
     {
         GlobalState::flush();
 
@@ -365,7 +398,7 @@ final class LaravelHttpServer implements HttpServer
         $secFetchDest = mb_strtolower($request->getHeader('sec-fetch-dest') ?? '');
         if ($secFetchDest === 'document'
             || ($secFetchDest === '' && str_contains($request->getHeader('accept') ?? '', 'text/html'))) {
-            $this->lastThrowable = null;
+            $this->recordThrowable(null, $generation);
         }
 
         if (Execution::instance()->isWaiting() === false) {
@@ -438,7 +471,7 @@ final class LaravelHttpServer implements HttpServer
 
                 $response = $kernel->handle($laravelRequest = Request::createFromBase($symfonyRequest));
             } catch (Throwable $e) {
-                $this->lastThrowable = $e;
+                $this->recordThrowable($e, $generation);
 
                 throw $e;
             } finally {
@@ -450,7 +483,7 @@ final class LaravelHttpServer implements HttpServer
             if (property_exists($response, 'exception') && $response->exception !== null) {
                 assert($response->exception instanceof Throwable);
 
-                $this->lastThrowable = $response->exception;
+                $this->recordThrowable($response->exception, $generation);
             }
 
             $content = $response->getContent();
@@ -729,7 +762,7 @@ final class LaravelHttpServer implements HttpServer
         };
 
         $onDriverClosed = function (int $clientId): void {
-            unset($this->drivers[$clientId]);
+            unset($this->drivers[$clientId], $this->abandonedDrivers[$clientId]);
         };
 
         return new readonly class($factory, $onDriverCreated, $onDriverClosed) implements HttpDriverFactory
@@ -809,13 +842,75 @@ final class LaravelHttpServer implements HttpServer
     }
 
     /**
-     * Wait until all currently in-flight requests have finished.
+     * Wait until all currently in-flight requests have finished or the deadline passes.
+     *
+     * @param  int  $deadline  The `hrtime(true)` value, in nanoseconds, to stop waiting at.
      */
-    private function waitForInFlightRequests(): void
+    private function waitForInFlightRequests(int $deadline): void
     {
         while ($this->inFlightRequests > 0) {
-            $this->nextDrainFuture()->await();
+            $remaining = ($deadline - hrtime(true)) / 1_000_000_000;
+
+            if ($remaining <= 0) {
+                return;
+            }
+
+            try {
+                $this->nextDrainFuture()->await(new TimeoutCancellation($remaining));
+            } catch (CancelledException) {
+                return;
+            }
         }
+    }
+
+    /**
+     * Stop tracking requests that did not finish before the deadline.
+     *
+     * Their handlers keep running, but belong to an older generation, so they can no
+     * longer set or clear `lastThrowable`, and later flushes do not wait for them again.
+     */
+    private function abandonPendingRequests(): void
+    {
+        $abandoned = $this->inFlightRequests > 0;
+
+        foreach ($this->drivers as $clientId => $driver) {
+            if ($driver->getPendingRequestCount() > 0) {
+                $this->abandonedDrivers[$clientId] = true;
+                $abandoned = true;
+            }
+        }
+
+        if (! $abandoned) {
+            return;
+        }
+
+        $this->generation++;
+        $this->inFlightRequests = 0;
+        $this->completeDrainIfIdle();
+    }
+
+    /**
+     * Resolve the drain future once no requests are in flight.
+     */
+    private function completeDrainIfIdle(): void
+    {
+        if ($this->inFlightRequests === 0 && $this->drainDeferred instanceof DeferredFuture) {
+            $deferred = $this->drainDeferred;
+            $this->drainDeferred = null;
+            $deferred->complete();
+        }
+    }
+
+    /**
+     * Store or clear the last throwable, unless the request belongs to an abandoned flush generation.
+     */
+    private function recordThrowable(?Throwable $throwable, int $generation): void
+    {
+        if ($generation !== $this->generation) {
+            return;
+        }
+
+        $this->lastThrowable = $throwable;
     }
 
     /**
@@ -841,7 +936,8 @@ final class LaravelHttpServer implements HttpServer
     {
         return array_any(
             $this->drivers,
-            fn (HttpDriver $driver): bool => $driver->getPendingRequestCount() > 0,
+            fn (HttpDriver $driver, int $clientId): bool => ! isset($this->abandonedDrivers[$clientId])
+                && $driver->getPendingRequestCount() > 0,
         );
     }
 }
