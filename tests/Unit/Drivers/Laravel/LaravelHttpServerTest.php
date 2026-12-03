@@ -3,6 +3,7 @@
 declare(strict_types=1);
 
 use Amp\Http\Server\SocketHttpServer;
+use Amp\Socket\SocketException;
 use Illuminate\Cookie\Middleware\AddQueuedCookiesToResponse;
 use Illuminate\Foundation\Http\Events\RequestHandled;
 use Illuminate\Http\Request;
@@ -10,10 +11,13 @@ use Illuminate\Support\Facades\Context;
 use Illuminate\Support\Facades\Cookie;
 use Illuminate\Support\Facades\Event;
 use Illuminate\Support\Facades\Route;
+use Illuminate\Support\Str;
 use Pest\Browser\Drivers\LaravelHttpServer;
 use Pest\Browser\ServerManager;
 use Symfony\Component\HttpFoundation\StreamedResponse;
 
+use function Amp\async;
+use function Amp\Future\awaitAll;
 use function Pest\Laravel\withServerVariables;
 use function Pest\Laravel\withUnencryptedCookie;
 
@@ -285,5 +289,58 @@ it('binds to a port the operating system assigns when given port 0', function ()
     } finally {
         $first->stop();
         $second->stop();
+    }
+});
+
+it('starts again after a start that failed', function (): void {
+    $blocker = stream_socket_server('tcp://127.0.0.1:0', $errorCode, $errorMessage);
+    assert(is_resource($blocker));
+
+    $address = stream_socket_get_name($blocker, false);
+    assert(is_string($address));
+
+    $port = (int) Str::afterLast($address, ':');
+    $server = new LaravelHttpServer('127.0.0.1', $port);
+
+    try {
+        expect(fn () => $server->start())->toThrow(SocketException::class)
+            ->and(fn () => $server->start())->toThrow(SocketException::class);
+
+        fclose($blocker);
+
+        $server->start();
+
+        $connection = stream_socket_client("tcp://127.0.0.1:{$port}", $errorCode, $errorMessage, 1);
+
+        expect($connection)->not->toBeFalse();
+
+        fclose($connection);
+    } finally {
+        if (is_resource($blocker)) {
+            fclose($blocker);
+        }
+
+        $server->stop();
+    }
+});
+
+it('starts once when start is called again while starting', function (): void {
+    $server = new LaravelHttpServer('127.0.0.1', 0);
+
+    try {
+        [$errors] = awaitAll([
+            async(fn () => $server->start()),
+            async(fn () => $server->start()),
+        ]);
+
+        expect($errors)->toBeEmpty();
+
+        $connection = stream_socket_client("tcp://127.0.0.1:{$server->port}", $errorCode, $errorMessage, 1);
+
+        expect($connection)->not->toBeFalse();
+
+        fclose($connection);
+    } finally {
+        $server->stop();
     }
 });
