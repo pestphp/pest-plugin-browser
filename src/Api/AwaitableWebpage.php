@@ -72,9 +72,7 @@ final class AwaitableWebpage
     public function __call(string $name, array $arguments): mixed
     {
         if (self::hasExtend($name)) {
-            $extend = self::$extends[$name]->bindTo($this, self::class);
-
-            assert($extend instanceof Closure);
+            $extend = $this->bindExtend(self::$extends[$name]);
 
             // Not retried as a whole: the page calls inside the extend already wait on their
             // own, and a retry would repeat every action that already reached the page.

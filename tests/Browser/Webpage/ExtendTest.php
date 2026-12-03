@@ -73,6 +73,30 @@ it('binds the extension to the awaitable webpage', function (): void {
         ->and($playwrightPage)->toBeInstanceOf(Page::class);
 });
 
+it('calls a static extension without a page', function (): void {
+    Route::get('/', fn (): string => 'Home');
+
+    pest()->browser()->extend('shout', static fn (string $text): string => mb_strtoupper($text));
+
+    expect(visit('/')->shout('hello'))->toBe('HELLO');
+});
+
+it('keeps the chain going when a static extension returns nothing', function (): void {
+    Route::get('/', fn (): string => 'Home');
+
+    $calls = 0;
+
+    pest()->browser()->extend('countCall', static function () use (&$calls): void {
+        $calls++;
+    });
+
+    visit('/')
+        ->countCall()
+        ->assertSee('Home');
+
+    expect($calls)->toBe(1);
+});
+
 it('may call one extension from another', function (): void {
     Route::get('/', fn (): string => '<h1 id="title">Welcome</h1>');
 

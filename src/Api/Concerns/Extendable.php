@@ -70,4 +70,20 @@ trait Extendable
             || method_exists(PendingAwaitablePage::class, $name)
             || method_exists(ArrayablePendingAwaitablePage::class, $name);
     }
+
+    /**
+     * Binds the given extend to this page, unless it is static and so has no `$this`.
+     */
+    private function bindExtend(Closure $extend): Closure
+    {
+        if (new ReflectionFunction($extend)->isStatic()) {
+            return $extend;
+        }
+
+        $bound = $extend->bindTo($this, self::class);
+
+        assert($bound instanceof Closure);
+
+        return $bound;
+    }
 }
