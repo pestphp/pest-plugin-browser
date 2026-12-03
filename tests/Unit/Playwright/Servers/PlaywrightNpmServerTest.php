@@ -78,3 +78,33 @@ it('persists the state file when it starts and removes it when it stops', functi
         putenv($previousStateFile === false ? 'PEST_BROWSER_STATE_FILE' : 'PEST_BROWSER_STATE_FILE='.$previousStateFile);
     }
 })->skipOnWindows();
+
+it('appends the server output to PEST_BROWSER_SERVER_LOG when that file is named', function (): void {
+    $log = sys_get_temp_dir().'/pest-browser-server-'.bin2hex(random_bytes(8)).'.log';
+    $stateFile = sys_get_temp_dir().'/pest-browser-state-'.bin2hex(random_bytes(8)).'.json';
+
+    $server = PlaywrightNpmServer::create(
+        sys_get_temp_dir(),
+        escapeshellarg(PHP_BINARY).' -r '.escapeshellarg('echo "Listening on\n"; sleep(30);'),
+        '127.0.0.1',
+        0,
+        'Listening on',
+    );
+
+    $previousLog = getenv('PEST_BROWSER_SERVER_LOG');
+    $previousStateFile = getenv('PEST_BROWSER_STATE_FILE');
+    putenv('PEST_BROWSER_SERVER_LOG='.$log);
+    putenv('PEST_BROWSER_STATE_FILE='.$stateFile);
+
+    try {
+        $server->start();
+
+        expect(file_get_contents($log))->toContain('Listening on')
+            ->and($server->url())->toBe('127.0.0.1:0');
+    } finally {
+        $server->stop();
+        @unlink($log);
+        putenv($previousLog === false ? 'PEST_BROWSER_SERVER_LOG' : 'PEST_BROWSER_SERVER_LOG='.$previousLog);
+        putenv($previousStateFile === false ? 'PEST_BROWSER_STATE_FILE' : 'PEST_BROWSER_STATE_FILE='.$previousStateFile);
+    }
+});
