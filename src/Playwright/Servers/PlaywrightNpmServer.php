@@ -80,6 +80,10 @@ final class PlaywrightNpmServer implements PlaywrightServer
         $offset = 0;
 
         if ($log !== null) {
+            if (! str_starts_with($log, '/') && ! (mb_strlen($log) > 1 && ctype_alpha($log[0]) && $log[1] === ':')) {
+                $log = $this->baseDirectory.DIRECTORY_SEPARATOR.$log;
+            }
+
             $command .= ' >> '.escapeshellarg($log).' 2>&1';
 
             clearstatcache(true, $log);

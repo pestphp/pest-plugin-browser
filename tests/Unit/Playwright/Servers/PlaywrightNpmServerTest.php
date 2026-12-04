@@ -108,3 +108,46 @@ it('appends the server output to PEST_BROWSER_SERVER_LOG when that file is named
         putenv($previousStateFile === false ? 'PEST_BROWSER_STATE_FILE' : 'PEST_BROWSER_STATE_FILE='.$previousStateFile);
     }
 });
+
+it('resolves a relative PEST_BROWSER_SERVER_LOG path against the server directory', function (): void {
+    $baseDirectory = sys_get_temp_dir().'/pest-browser-base-'.bin2hex(random_bytes(8));
+    $cwd = sys_get_temp_dir().'/pest-browser-cwd-'.bin2hex(random_bytes(8));
+    mkdir($baseDirectory);
+    mkdir($cwd);
+
+    $relativeLog = 'pest-browser-server-'.bin2hex(random_bytes(8)).'.log';
+    $expectedLog = $baseDirectory.DIRECTORY_SEPARATOR.$relativeLog;
+    $stateFile = sys_get_temp_dir().'/pest-browser-state-'.bin2hex(random_bytes(8)).'.json';
+
+    $server = PlaywrightNpmServer::create(
+        $baseDirectory,
+        escapeshellarg(PHP_BINARY).' -r '.escapeshellarg('echo "Listening on\n"; sleep(30);'),
+        '127.0.0.1',
+        0,
+        'Listening on',
+    );
+
+    $previousLog = getenv('PEST_BROWSER_SERVER_LOG');
+    $previousStateFile = getenv('PEST_BROWSER_STATE_FILE');
+    $previousCwd = getcwd();
+    putenv('PEST_BROWSER_SERVER_LOG='.$relativeLog);
+    putenv('PEST_BROWSER_STATE_FILE='.$stateFile);
+
+    try {
+        chdir($cwd);
+        $server->start();
+
+        expect(file_get_contents($expectedLog))->toContain('Listening on')
+            ->and(is_file($cwd.DIRECTORY_SEPARATOR.$relativeLog))->toBeFalse()
+            ->and($server->url())->toBe('127.0.0.1:0');
+    } finally {
+        $server->stop();
+        chdir($previousCwd);
+        @unlink($expectedLog);
+        @unlink($cwd.DIRECTORY_SEPARATOR.$relativeLog);
+        @rmdir($baseDirectory);
+        @rmdir($cwd);
+        putenv($previousLog === false ? 'PEST_BROWSER_SERVER_LOG' : 'PEST_BROWSER_SERVER_LOG='.$previousLog);
+        putenv($previousStateFile === false ? 'PEST_BROWSER_STATE_FILE' : 'PEST_BROWSER_STATE_FILE='.$previousStateFile);
+    }
+});
