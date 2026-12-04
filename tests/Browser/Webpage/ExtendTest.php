@@ -33,14 +33,6 @@ it('keeps the chain going when the extension returns nothing', function (): void
         ->assertSee('About Page');
 });
 
-it('forwards arguments and return values', function (): void {
-    Route::get('/', fn (): string => '<input id="name" value="Taylor">');
-
-    pest()->browser()->extend('valueOf', fn (string $selector): string => $this->value($selector));
-
-    expect(visit('/')->valueOf('#name'))->toBe('Taylor');
-});
-
 it('keeps the chain going when an extension without a return type returns nothing', function (): void {
     Route::get('/', fn (): string => '<a href="/about">About Us</a>');
     Route::get('/about', fn (): string => 'About Page');
@@ -50,6 +42,14 @@ it('keeps the chain going when an extension without a return type returns nothin
     visit('/')
         ->goToAboutUntyped()
         ->assertSee('About Page');
+});
+
+it('forwards arguments and return values', function (): void {
+    Route::get('/', fn (): string => '<input id="name" value="Taylor">');
+
+    pest()->browser()->extend('valueOf', fn (string $selector): string => $this->value($selector));
+
+    expect(visit('/')->valueOf('#name'))->toBe('Taylor');
 });
 
 it('returns null from an extension that declares a nullable return type', function (): void {
