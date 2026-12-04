@@ -97,6 +97,32 @@ it('keeps the chain going when a static extension returns nothing', function ():
     expect($calls)->toBe(1);
 });
 
+it('calls a function callable without a page', function (): void {
+    Route::get('/', fn (): string => 'Home');
+
+    pest()->browser()->extend('upper', mb_strtoupper(...));
+
+    expect(visit('/')->upper('hello'))->toBe('HELLO');
+});
+
+it('keeps the receiver of a method callable', function (): void {
+    Route::get('/', fn (): string => 'Home');
+
+    $helper = new class
+    {
+        private string $greeting = 'Hello';
+
+        public function greet(string $name): string
+        {
+            return "{$this->greeting}, {$name}!";
+        }
+    };
+
+    pest()->browser()->extend('greet', $helper->greet(...));
+
+    expect(visit('/')->greet('Taylor'))->toBe('Hello, Taylor!');
+});
+
 it('may call one extension from another', function (): void {
     Route::get('/', fn (): string => '<h1 id="title">Welcome</h1>');
 

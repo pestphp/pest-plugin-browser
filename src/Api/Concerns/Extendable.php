@@ -72,11 +72,13 @@ trait Extendable
     }
 
     /**
-     * Binds the given extend to this page, unless it is static and so has no `$this`.
+     * Binds the given extend to this page, unless it is static or a first-class callable, which keeps its own receiver.
      */
     private function bindExtend(Closure $extend): Closure
     {
-        if (new ReflectionFunction($extend)->isStatic()) {
+        $function = new ReflectionFunction($extend);
+
+        if ($function->isStatic() || ! $function->isAnonymous()) {
             return $extend;
         }
 
