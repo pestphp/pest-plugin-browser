@@ -98,15 +98,27 @@ final class PlaywrightNpmServer implements PlaywrightServer
 
         $this->systemProcess->start();
 
+        $ready = false;
+
         if ($log === null) {
             $this->systemProcess->waitUntil(
                 fn (string $type, string $output): bool => str_contains($output, $this->until)
             );
         } else {
-            while ($this->isRunning()) {
+            while (true) {
+                $this->systemProcess->checkTimeout();
+
+                $running = $this->isRunning();
+
                 $written = is_file($log) ? file_get_contents($log, false, null, $offset) : false;
 
                 if (is_string($written) && str_contains($written, $this->until)) {
+                    $ready = true;
+
+                    break;
+                }
+
+                if (! $running) {
                     break;
                 }
 
@@ -114,7 +126,7 @@ final class PlaywrightNpmServer implements PlaywrightServer
             }
         }
 
-        if ($this->isRunning() === false) {
+        if ($this->isRunning() === false && ($log === null || ! $ready)) {
             self::ensurePlaywrightIsInstalledAndVersionIsSupported();
 
             throw new PlaywrightNotInstalledException();
