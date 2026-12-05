@@ -12,15 +12,26 @@ use Pest\Browser\Exceptions\OptionNotSupportedInParallelException;
 use Pest\Browser\Filters\UsesBrowserTestCaseMethodFilter;
 use Pest\Browser\Playwright\Playwright;
 use Pest\Browser\Playwright\Tracing;
+use Pest\Browser\Subscribers\StartPlaywrightAfterFiltering;
+use Pest\Browser\Subscribers\StartPlaywrightAfterLoading;
+use Pest\Browser\Support\BrowserTestIdentifier;
+use Pest\Browser\Support\Screenshot;
+use Pest\Browser\Support\Trace;
 use Pest\Browser\Support\TraceReporter;
 use Pest\Contracts\Plugins\Bootable;
 use Pest\Contracts\Plugins\HandlesArguments;
 use Pest\Contracts\Plugins\Terminable;
+use Pest\Factories\TestCaseFactory;
+use Pest\Panic;
 use Pest\Plugins\Concerns\HandleArguments;
 use Pest\Plugins\Parallel;
 use Pest\TestSuite;
+use PHPUnit\Event\Code\TestCollection;
+use PHPUnit\Event\Code\TestMethod;
+use PHPUnit\Event\Facade;
 use PHPUnit\Framework\TestStatus\TestStatus;
 use PHPUnit\Util\ExcludeList;
+use Throwable;
 
 /**
  * @internal
@@ -40,6 +51,37 @@ final class Plugin implements Bootable, HandlesArguments, Terminable // @pest-ar
     public static bool $booted = false;
 
     /**
+     * Starts Playwright when one of the given tests is a browser test, so test runs
+     * without browser tests (e.g. `--group=unit`) don't need Playwright installed.
+     */
+    public static function startPlaywrightIfAnyBrowserTest(TestCollection $tests): void
+    {
+        if (Parallel::isWorker() || self::$booted) {
+            return;
+        }
+
+        foreach ($tests as $test) {
+            if (! $test instanceof TestMethod || ! self::isBrowserTest($test)) {
+                continue;
+            }
+
+            self::$booted = true;
+
+            try {
+                ServerManager::instance()->playwright()->start();
+            } catch (Throwable $e) {
+                // PHPUnit turns exceptions thrown by event subscribers into warnings, so stop the run here instead.
+                Panic::with($e);
+            }
+
+            Screenshot::cleanup();
+            Trace::cleanup();
+
+            return;
+        }
+    }
+
+    /**
      * Boots the plugin.
      */
     public function boot(): void
@@ -51,6 +93,9 @@ final class Plugin implements Bootable, HandlesArguments, Terminable // @pest-ar
         TestSuite::getInstance()
             ->tests
             ->addTestCaseMethodFilter(new UsesBrowserTestCaseMethodFilter());
+
+        Facade::instance()->registerSubscriber(new StartPlaywrightAfterLoading());
+        Facade::instance()->registerSubscriber(new StartPlaywrightAfterFiltering());
 
         pest()->afterEach(function (): void {
             /** @var TestStatus $status */
@@ -190,6 +235,29 @@ final class Plugin implements Bootable, HandlesArguments, Terminable // @pest-ar
 
             throw $e;
         }
+    }
+
+    /**
+     * Determines whether the given test is a browser test.
+     */
+    private static function isBrowserTest(TestMethod $test): bool
+    {
+        $className = $test->className();
+
+        if (! property_exists($className, '__filename')) {
+            return false;
+        }
+
+        /** @var string $filename */
+        $filename = $className::$__filename;
+
+        $testCase = TestSuite::getInstance()->tests->get($filename);
+
+        if (! $testCase instanceof TestCaseFactory || ! $testCase->hasMethod($test->methodName())) {
+            return false;
+        }
+
+        return BrowserTestIdentifier::isBrowserTest($testCase->getMethod($test->methodName()));
     }
 
     /**
