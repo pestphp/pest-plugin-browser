@@ -2,6 +2,7 @@
 
 declare(strict_types=1);
 
+use Pest\Browser\Exceptions\PlaywrightNotInstalledException;
 use Pest\Browser\Playwright\Servers\AlreadyStartedPlaywrightServer;
 use Pest\Browser\Playwright\Servers\PlaywrightNpmServer;
 use Pest\Browser\Support\PackageJsonDirectory;
@@ -152,13 +153,13 @@ it('resolves a relative PEST_BROWSER_SERVER_LOG path against the server director
     }
 });
 
-it('starts when the child prints the ready line and exits before the log is polled', function (): void {
+it('fails when the child prints the ready line and then exits', function (): void {
     $log = sys_get_temp_dir().'/pest-browser-server-'.bin2hex(random_bytes(8)).'.log';
     $stateFile = sys_get_temp_dir().'/pest-browser-state-'.bin2hex(random_bytes(8)).'.json';
 
     $server = PlaywrightNpmServer::create(
         sys_get_temp_dir(),
-        escapeshellarg(PHP_BINARY).' -r '.escapeshellarg('echo "Listening on\n";'),
+        'sh -c '.escapeshellarg('echo Listening on; exit 7'),
         '127.0.0.1',
         0,
         'Listening on',
@@ -170,12 +171,13 @@ it('starts when the child prints the ready line and exits before the log is poll
     putenv('PEST_BROWSER_STATE_FILE='.$stateFile);
 
     try {
-        $server->start();
-
-        expect(file_get_contents($log))->toContain('Listening on');
+        expect(fn () => $server->start())->toThrow(PlaywrightNotInstalledException::class);
+        expect(file_exists($stateFile))->toBeFalse()
+            ->and(file_get_contents($log))->toContain('Listening on');
     } finally {
         $server->stop();
         @unlink($log);
+        @unlink($stateFile);
         putenv($previousLog === false ? 'PEST_BROWSER_SERVER_LOG' : 'PEST_BROWSER_SERVER_LOG='.$previousLog);
         putenv($previousStateFile === false ? 'PEST_BROWSER_STATE_FILE' : 'PEST_BROWSER_STATE_FILE='.$previousStateFile);
     }
