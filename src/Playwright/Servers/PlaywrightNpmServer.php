@@ -68,11 +68,29 @@ final class PlaywrightNpmServer implements PlaywrightServer
         // `exec` makes the shell replace itself with node, so stop() signals the
         // server itself. Without it, PHP's `sh -c` wrapper receives the signal and
         // node is re-parented to PID 1 together with the browsers it launched.
-        $this->systemProcess = SystemProcess::fromShellCommandline($this->execPrefix().sprintf(
+        $command = $this->execPrefix().sprintf(
             $this->command,
             $this->host,
             $this->port,
-        ), $this->baseDirectory, [
+        );
+
+        // A pipe's output is lost when the server process dies; a file is not.
+        $log = getenv('PEST_BROWSER_SERVER_LOG');
+        $log = is_string($log) && $log !== '' ? $log : null;
+        $offset = 0;
+
+        if ($log !== null) {
+            if (! str_starts_with($log, '/') && ! (mb_strlen($log) > 1 && ctype_alpha($log[0]) && $log[1] === ':')) {
+                $log = $this->baseDirectory.DIRECTORY_SEPARATOR.$log;
+            }
+
+            $command .= ' >> '.escapeshellarg($log).' 2>&1';
+
+            clearstatcache(true, $log);
+            $offset = is_file($log) ? (int) filesize($log) : 0;
+        }
+
+        $this->systemProcess = SystemProcess::fromShellCommandline($command, $this->baseDirectory, [
             'APP_URL' => sprintf('http://%s:%d', $this->host, $this->port),
         ]);
 
@@ -80,9 +98,23 @@ final class PlaywrightNpmServer implements PlaywrightServer
 
         $this->systemProcess->start();
 
-        $this->systemProcess->waitUntil(
-            fn (string $type, string $output): bool => str_contains($output, $this->until)
-        );
+        if ($log === null) {
+            $this->systemProcess->waitUntil(
+                fn (string $type, string $output): bool => str_contains($output, $this->until)
+            );
+        } else {
+            while ($this->isRunning()) {
+                $this->systemProcess->checkTimeout();
+
+                $written = is_file($log) ? file_get_contents($log, false, null, $offset) : false;
+
+                if (is_string($written) && str_contains($written, $this->until)) {
+                    break;
+                }
+
+                usleep(10_000);
+            }
+        }
 
         if ($this->isRunning() === false) {
             self::ensurePlaywrightIsInstalledAndVersionIsSupported();
