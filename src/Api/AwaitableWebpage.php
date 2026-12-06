@@ -12,6 +12,7 @@ use Pest\Browser\Playwright\Playwright;
 use Pest\Browser\Playwright\Tracing;
 use Pest\Browser\ServerManager;
 use Pest\Browser\Support\Step;
+use PHPUnit\Framework\Assert;
 use PHPUnit\Framework\ExpectationFailedException;
 use Throwable;
 
@@ -91,11 +92,14 @@ final class AwaitableWebpage
                 fn () => $webpage->{$name}(...$arguments),
             );
 
+        $assertionCount = Assert::getCount();
+
         try {
             $result = $this->step($name, $arguments, $call);
         } catch (ExpectationFailedException $e) {
-            // Count the failed check, as PHPUnit does, so the test is not also reported as risky.
-            expect(true)->toBeTrue();
+            if (Assert::getCount() === $assertionCount) {
+                expect(true)->toBeTrue();
+            }
 
             ServerManager::instance()->http()->throwLastThrowableIfNeeded();
 
