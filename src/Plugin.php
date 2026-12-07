@@ -31,6 +31,7 @@ use PHPUnit\Event\Code\TestMethod;
 use PHPUnit\Event\Facade;
 use PHPUnit\Framework\TestStatus\TestStatus;
 use PHPUnit\Util\ExcludeList;
+use Symfony\Component\Console\Input\ArgvInput;
 use Throwable;
 
 /**
@@ -56,7 +57,8 @@ final class Plugin implements Bootable, HandlesArguments, Terminable // @pest-ar
      */
     public static function startPlaywrightIfAnyBrowserTest(TestCollection $tests): void
     {
-        if (Parallel::isWorker() || self::$booted) {
+        // Listing tests never executes them, so it must not require Playwright to be installed.
+        if (Parallel::isWorker() || self::$booted || new ArgvInput()->hasParameterOption('--list-tests', true)) {
             return;
         }
 
