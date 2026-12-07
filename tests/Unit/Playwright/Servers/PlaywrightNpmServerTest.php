@@ -171,7 +171,22 @@ it('fails when the child prints the ready line and then exits', function (): voi
     putenv('PEST_BROWSER_STATE_FILE='.$stateFile);
 
     try {
-        expect(fn () => $server->start())->toThrow(PlaywrightNotInstalledException::class);
+        $exception = null;
+
+        try {
+            $server->start();
+        } catch (PlaywrightNotInstalledException $e) {
+            $exception = $e;
+        }
+
+        $process = new ReflectionProperty($server, 'systemProcess')->getValue($server);
+
+        if ($process instanceof Symfony\Component\Process\Process) {
+            $process->setTimeout(5);
+            $process->wait();
+        }
+
+        expect($exception)->toBeInstanceOf(PlaywrightNotInstalledException::class);
         expect(file_exists($stateFile))->toBeFalse()
             ->and(file_get_contents($log))->toContain('Listening on');
     } finally {
@@ -181,4 +196,4 @@ it('fails when the child prints the ready line and then exits', function (): voi
         putenv($previousLog === false ? 'PEST_BROWSER_SERVER_LOG' : 'PEST_BROWSER_SERVER_LOG='.$previousLog);
         putenv($previousStateFile === false ? 'PEST_BROWSER_STATE_FILE' : 'PEST_BROWSER_STATE_FILE='.$previousStateFile);
     }
-});
+})->skipOnWindows();

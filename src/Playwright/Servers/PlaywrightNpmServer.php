@@ -116,6 +116,15 @@ final class PlaywrightNpmServer implements PlaywrightServer
             }
         }
 
+        for ($i = 0; $i < 10; $i++) {
+            if ($this->systemProcess->isRunning() === false) {
+                break;
+            }
+
+            $this->systemProcess->checkTimeout();
+            usleep(10_000);
+        }
+
         if ($this->isRunning() === false) {
             self::ensurePlaywrightIsInstalledAndVersionIsSupported();
 
