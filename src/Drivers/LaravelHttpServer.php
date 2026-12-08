@@ -117,11 +117,16 @@ final class LaravelHttpServer implements HttpServer
         //
         // The browser is on the same machine, so compressing a response
         // costs CPU time and saves nothing.
+        //
+        // Amp's clock only moves while its loop runs, and a render blocks
+        // the loop. With Amp's 15-second stream timeout, a render that slow
+        // had its own response closed while it was being written.
         $this->socket = $server = SocketHttpServer::createForDirectAccess(
             logger: $logger = new NullLogger(),
             enableCompression: false,
             httpDriverFactory: new DefaultHttpDriverFactory(
                 logger: $logger,
+                streamTimeout: 600,
                 bodySizeLimit: 64 * 1024 * 1024,
             ),
         );
