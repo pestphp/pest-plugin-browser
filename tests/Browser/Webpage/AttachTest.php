@@ -70,7 +70,7 @@ it('may attach multiple files to a file input', function (): void {
     // Check that the files are attached
     $fileNames = array_map(fn ($file) => basename($file), $tempFiles);
     expect($page->script('() => document.querySelector("input[name=avatar]").files.length'))->toBe(count($tempFiles));
-    expect($page->script('() => document.querySelector("input[name=avatar]").files.map(file => file.name)'))->toBe($fileNames);
+    expect($page->script('() => Array.from(document.querySelector("input[name=avatar]").files, file => file.name)'))->toBe($fileNames);
 
     // Clean up
     foreach ($tempFiles as $tempFile) {
