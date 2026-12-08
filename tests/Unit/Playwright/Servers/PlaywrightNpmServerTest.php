@@ -117,6 +117,7 @@ it('resolves a relative PEST_BROWSER_SERVER_LOG path against the server director
     mkdir($cwd);
 
     $relativeLog = 'pest-browser-server-'.bin2hex(random_bytes(8)).'.log';
+    $uncLog = '\\\\server\\share\\'.$relativeLog;
     $expectedLog = $baseDirectory.DIRECTORY_SEPARATOR.$relativeLog;
     $stateFile = sys_get_temp_dir().'/pest-browser-state-'.bin2hex(random_bytes(8)).'.json';
 
@@ -141,11 +142,33 @@ it('resolves a relative PEST_BROWSER_SERVER_LOG path against the server director
         expect(file_get_contents($expectedLog))->toContain('Listening on')
             ->and(is_file($cwd.DIRECTORY_SEPARATOR.$relativeLog))->toBeFalse()
             ->and($server->url())->toBe('127.0.0.1:0');
+
+        $server->stop();
+
+        $server = PlaywrightNpmServer::create(
+            $baseDirectory,
+            escapeshellarg(PHP_BINARY).' -r '.escapeshellarg('exit(0);'),
+            '127.0.0.1',
+            0,
+            'Listening on',
+        );
+        putenv('PEST_BROWSER_SERVER_LOG='.$uncLog);
+
+        try {
+            $server->start();
+        } catch (PlaywrightNotInstalledException) {
+            //
+        }
+
+        $commandLine = new ReflectionProperty($server, 'systemProcess')->getValue($server)->getCommandLine();
+
+        expect($commandLine)->toContain(' >> '.escapeshellarg($uncLog).' 2>&1');
     } finally {
         $server->stop();
         chdir($previousCwd);
         @unlink($expectedLog);
         @unlink($cwd.DIRECTORY_SEPARATOR.$relativeLog);
+        @unlink($baseDirectory.DIRECTORY_SEPARATOR.$uncLog);
         @rmdir($baseDirectory);
         @rmdir($cwd);
         putenv($previousLog === false ? 'PEST_BROWSER_SERVER_LOG' : 'PEST_BROWSER_SERVER_LOG='.$previousLog);
