@@ -670,7 +670,7 @@ final readonly class Locator
     {
         $path = is_array($path) ? $path : [$path];
 
-        $params = ['localPaths' => array_map([$this, 'mapInputFile'], $path)];
+        $params = ['payloads' => array_map([$this, 'mapInputFile'], $path)];
         $response = $this->sendMessage('setInputFiles', $params);
 
         $this->processVoidResponse($response);
