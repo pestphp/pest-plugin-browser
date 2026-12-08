@@ -30,4 +30,4 @@ test('cli plain test', function (): void {
 
 test('cli browser test', function (): void {
     visit('/')->assertSee('Example');
-});
+})->group('cli-browser');

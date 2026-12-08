@@ -46,6 +46,15 @@ final class Plugin implements Bootable, HandlesArguments, Terminable // @pest-ar
      */
     private const string PARALLEL_ARGUMENTS_GLOBAL = 'BROWSER_ARGUMENTS';
 
+    private const array LIST_ONLY_OPTIONS = [
+        '--list-groups',
+        '--list-suites',
+        '--list-test-files',
+        '--list-test-ids',
+        '--list-tests',
+        '--list-tests-xml',
+    ];
+
     /**
      * Indicates whether the plugin has been booted.
      */
@@ -58,7 +67,7 @@ final class Plugin implements Bootable, HandlesArguments, Terminable // @pest-ar
     public static function startPlaywrightIfAnyBrowserTest(TestCollection $tests): void
     {
         // Listing tests never executes them, so it must not require Playwright to be installed.
-        if (Parallel::isWorker() || self::$booted || new ArgvInput()->hasParameterOption('--list-tests', true)) {
+        if (Parallel::isWorker() || self::$booted || new ArgvInput()->hasParameterOption(self::LIST_ONLY_OPTIONS, true)) {
             return;
         }
 

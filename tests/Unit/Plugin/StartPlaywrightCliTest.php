@@ -12,9 +12,8 @@ function runPlaywrightStartupFixture(array $arguments): Process
     $process = new Process([
         PHP_BINARY,
         __DIR__.'/../../../vendor/bin/pest',
-        '--no-configuration',
+        '--configuration=tests-examples/playwright-startup.xml',
         '--colors=never',
-        'tests-examples/PlaywrightStartupTest.php',
         ...$arguments,
     ], dirname(__DIR__, 3), [
         'PARATEST' => false,
@@ -44,6 +43,47 @@ it('lists browser tests without starting playwright', function (?string $filter)
 })->with([
     'all tests' => [null],
     'filtered to a browser test' => ['cli browser test'],
+]);
+
+it('runs list-only commands without starting playwright', function (string $option, string $expected): void {
+    $process = runPlaywrightStartupFixture([$option]);
+
+    expect($process->getExitCode())->toBe(0, $process->getOutput().$process->getErrorOutput())
+        ->and($process->getOutput())->toContain($expected);
+})->with([
+    'groups' => ['--list-groups', 'cli-browser'],
+    'suites' => ['--list-suites', 'playwright-startup'],
+    'test files' => ['--list-test-files', 'Available test files:'],
+    'test IDs' => ['--list-test-ids', 'cli_browser_test'],
+]);
+
+it('lists browser tests as XML without starting playwright', function (bool $filtered): void {
+    $file = tempnam(sys_get_temp_dir(), 'pest-browser-list-');
+    assert($file !== false);
+
+    try {
+        $arguments = $filtered
+            ? ['--list-tests-xml='.$file, '--filter=cli browser test']
+            : ['--list-tests-xml', $file];
+        $process = runPlaywrightStartupFixture($arguments);
+
+        expect($process->getExitCode())->toBe(0, $process->getOutput().$process->getErrorOutput());
+
+        $xml = file_get_contents($file);
+
+        expect($xml)->toContain('cli_browser_test');
+
+        if ($filtered) {
+            expect($xml)->not->toContain('cli_plain_test');
+        } else {
+            expect($xml)->toContain('cli_plain_test');
+        }
+    } finally {
+        unlink($file);
+    }
+})->with([
+    'all tests' => [false],
+    'filtered to a browser test' => [true],
 ]);
 
 it('only starts playwright when a filtered run selects a browser test', function (array $arguments): void {
