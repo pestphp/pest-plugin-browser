@@ -18,6 +18,7 @@ use Pest\Browser\Support\BrowserTestIdentifier;
 use Pest\Browser\Support\Screenshot;
 use Pest\Browser\Support\Trace;
 use Pest\Browser\Support\TraceReporter;
+use Pest\Contracts\HasPrintableTestCaseName;
 use Pest\Contracts\Plugins\Bootable;
 use Pest\Contracts\Plugins\HandlesArguments;
 use Pest\Contracts\Plugins\Terminable;
@@ -255,7 +256,7 @@ final class Plugin implements Bootable, HandlesArguments, Terminable // @pest-ar
     {
         $className = $test->className();
 
-        if (! property_exists($className, '__filename')) {
+        if (! is_a($className, HasPrintableTestCaseName::class, true) || ! property_exists($className, '__filename')) {
             return false;
         }
 

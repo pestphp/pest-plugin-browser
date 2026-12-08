@@ -2,6 +2,8 @@
 <phpunit>
     <testsuites>
         <testsuite name="playwright-startup">
+            <file>PrivateFilenameTest.php</file>
+            <file>NonStaticFilenameTest.php</file>
             <file>PlaywrightStartupTest.php</file>
         </testsuite>
     </testsuites>

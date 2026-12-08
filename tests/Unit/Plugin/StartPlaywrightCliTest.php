@@ -86,6 +86,18 @@ it('lists browser tests as XML without starting playwright', function (bool $fil
     'filtered to a browser test' => [true],
 ]);
 
+it('detects a pest browser test after regular phpunit tests with filename properties', function (array $arguments): void {
+    $process = runPlaywrightStartupFixture($arguments);
+    $output = $process->getOutput().$process->getErrorOutput();
+
+    expect($process->getExitCode())->toBe(1, $output)
+        ->and($output)->toContain('Playwright startup was attempted')
+        ->not->toContain('Exception in third-party event subscriber');
+})->with([
+    'unfiltered run' => [[]],
+    'filtered run' => [['--filter=NonStaticFilenameTest|cli browser test']],
+]);
+
 it('only starts playwright when a filtered run selects a browser test', function (array $arguments): void {
     $process = runPlaywrightStartupFixture([...$arguments, '--filter=cli plain test']);
 
