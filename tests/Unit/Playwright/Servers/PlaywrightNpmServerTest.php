@@ -86,7 +86,7 @@ it('appends the server output to PEST_BROWSER_SERVER_LOG when that file is named
 
     $server = PlaywrightNpmServer::create(
         sys_get_temp_dir(),
-        escapeshellarg(PHP_BINARY).' -r '.escapeshellarg('echo "Listening on\n"; sleep(30);'),
+        escapeshellarg(PHP_BINARY).' -r '.escapeshellarg('echo "Listening on ws://127.0.0.1:0/\n"; sleep(30);'),
         '127.0.0.1',
         0,
         'Listening on',
@@ -122,7 +122,7 @@ it('resolves a relative PEST_BROWSER_SERVER_LOG path against the server director
 
     $server = PlaywrightNpmServer::create(
         $baseDirectory,
-        escapeshellarg(PHP_BINARY).' -r '.escapeshellarg('echo "Listening on\n"; sleep(30);'),
+        escapeshellarg(PHP_BINARY).' -r '.escapeshellarg('echo "Listening on ws://127.0.0.1:0/\n"; sleep(30);'),
         '127.0.0.1',
         0,
         'Listening on',
@@ -162,6 +162,40 @@ it('keeps absolute PEST_BROWSER_SERVER_LOG paths', function (string $log): void 
     'C:\\logs\\pest.log',
     '\\\\server\\share\\pest.log',
 ]);
+
+it('ignores the ready line of another process sharing the log', function (): void {
+    $log = sys_get_temp_dir().'/pest-browser-server-'.bin2hex(random_bytes(8)).'.log';
+    $stateFile = sys_get_temp_dir().'/pest-browser-state-'.bin2hex(random_bytes(8)).'.json';
+
+    $other = Symfony\Component\Process\Process::fromShellCommandline('exec sh -c '.escapeshellarg('sleep 0.2; echo Listening on ws://127.0.0.1:1/; sleep 30').' >> '.escapeshellarg($log));
+    $other->start();
+
+    $server = PlaywrightNpmServer::create(
+        sys_get_temp_dir(),
+        'sh -c '.escapeshellarg('sleep 1'),
+        '127.0.0.1',
+        2,
+        'Listening on',
+    );
+
+    $previousLog = getenv('PEST_BROWSER_SERVER_LOG');
+    $previousStateFile = getenv('PEST_BROWSER_STATE_FILE');
+    putenv('PEST_BROWSER_SERVER_LOG='.$log);
+    putenv('PEST_BROWSER_STATE_FILE='.$stateFile);
+
+    try {
+        expect(fn () => $server->start())->toThrow(PlaywrightNotInstalledException::class)
+            ->and(file_get_contents($log))->toContain('Listening on ws://127.0.0.1:1/')
+            ->and(file_exists($stateFile))->toBeFalse();
+    } finally {
+        $other->stop(0);
+        $server->stop();
+        @unlink($log);
+        @unlink($stateFile);
+        putenv($previousLog === false ? 'PEST_BROWSER_SERVER_LOG' : 'PEST_BROWSER_SERVER_LOG='.$previousLog);
+        putenv($previousStateFile === false ? 'PEST_BROWSER_STATE_FILE' : 'PEST_BROWSER_STATE_FILE='.$previousStateFile);
+    }
+})->skipOnWindows();
 
 it('fails when the child prints the ready line and then exits', function (): void {
     $log = sys_get_temp_dir().'/pest-browser-server-'.bin2hex(random_bytes(8)).'.log';

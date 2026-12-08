@@ -106,7 +106,7 @@ final class PlaywrightNpmServer implements PlaywrightServer
 
                 $written = is_file($log) ? file_get_contents($log, false, null, $offset) : false;
 
-                if (is_string($written) && str_contains($written, $this->until)) {
+                if (is_string($written) && preg_match('/'.preg_quote($this->until, '/').'.*:'.$this->port.'\b/', $written) === 1) {
                     break;
                 }
 
