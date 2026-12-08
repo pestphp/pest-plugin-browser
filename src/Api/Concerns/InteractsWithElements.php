@@ -14,9 +14,9 @@ trait InteractsWithElements
     /**
      * Click an element using smart selector detection (id, class, data-test, submit, text, etc).
      */
-    public function click(string $selector): self
+    public function click(string $text): self
     {
-        $this->guessLocator($selector)->click();
+        $this->guessLocator($text)->click();
 
         return $this;
     }
