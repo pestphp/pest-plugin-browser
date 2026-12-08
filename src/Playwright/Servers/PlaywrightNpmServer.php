@@ -80,9 +80,7 @@ final class PlaywrightNpmServer implements PlaywrightServer
         $offset = 0;
 
         if ($log !== null) {
-            if (! str_starts_with($log, '/') && ! str_starts_with($log, '\\\\') && ! (mb_strlen($log) > 1 && ctype_alpha($log[0]) && $log[1] === ':')) {
-                $log = $this->baseDirectory.DIRECTORY_SEPARATOR.$log;
-            }
+            $log = $this->resolveLogPath($log);
 
             $command .= ' >> '.escapeshellarg($log).' 2>&1';
 
@@ -187,6 +185,18 @@ final class PlaywrightNpmServer implements PlaywrightServer
         }
 
         return sprintf('%s:%d', $this->host, $this->port);
+    }
+
+    /**
+     * Resolves the given log path against the server directory, unless it is absolute.
+     */
+    private function resolveLogPath(string $log): string
+    {
+        if (str_starts_with($log, '/') || str_starts_with($log, '\\\\') || (mb_strlen($log) > 1 && ctype_alpha($log[0]) && $log[1] === ':')) {
+            return $log;
+        }
+
+        return $this->baseDirectory.DIRECTORY_SEPARATOR.$log;
     }
 
     /**
