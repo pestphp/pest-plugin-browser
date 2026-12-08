@@ -128,19 +128,22 @@ trait InteractsWithPlaywright
      */
     private function processElementCreationResponse(Generator $response): ?Element
     {
+        $element = null;
+
         /** @var array{method: string|null, params: array{type: string|null, guid: string}} $message */
         foreach ($response as $message) {
             if (
+                ! $element instanceof Element
                 // @phpstan-ignore-next-line
-                isset($message['method'], $message['params']['type'], $message['params']['guid'])
+                && isset($message['method'], $message['params']['type'], $message['params']['guid'])
                 && $message['method'] === '__create__'
                 && $message['params']['type'] === 'ElementHandle'
             ) {
-                return new Element($message['params']['guid']);
+                $element = new Element($message['params']['guid']);
             }
         }
 
-        return null;
+        return $element;
     }
 
     /**
