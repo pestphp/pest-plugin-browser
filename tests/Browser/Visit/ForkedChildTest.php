@@ -37,3 +37,33 @@ it('keeps the connection when a forked child exits', function (): void {
 
     visit('/')->assertSee('Welcome');
 })->skip(! function_exists('pcntl_fork'), 'Requires the pcntl extension.');
+
+it('keeps an existing page usable when a forked child exits', function (): void {
+    Route::get('/', fn (): string => '<a href="/next">Go next</a>');
+    Route::get('/next', fn (): string => '<div>Arrived</div>');
+
+    Playwright::close();
+    Client::instance()->disconnect();
+
+    $objects = [];
+
+    for ($i = 0; $i < 10_000; $i++) {
+        $objects[] = new stdClass();
+    }
+
+    unset($objects);
+
+    $this->__markAsBrowserTest();
+
+    $page = visit('/')->assertSee('Go next');
+
+    $pid = pcntl_fork();
+
+    if ($pid === 0) {
+        exit(0);
+    }
+
+    pcntl_waitpid($pid, $status);
+
+    $page->click('Go next')->assertSee('Arrived');
+})->skip(! function_exists('pcntl_fork'), 'Requires the pcntl extension.');
