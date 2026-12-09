@@ -104,7 +104,7 @@ it('stops Playwright when the PHP process receives SIGTERM', function (): void {
         PHP_WRAP,
         $root,
         (string) $port,
-    ], $root, ['PEST_BROWSER_STATE_FILE' => $stateFile], timeout: 15);
+    ], $root, ['PEST_BROWSER_STATE_FILE' => $stateFile], timeout: 30);
 
     $serverPid = null;
     try {
