@@ -88,20 +88,20 @@ it('stops Playwright when the PHP process receives SIGTERM', function (): void {
     $process = new Process([
         PHP_BINARY,
         '-r',
-        <<<'PHP'
-            require $argv[1].'/vendor/autoload.php';
-            $server = \Pest\Browser\Playwright\Servers\PlaywrightNpmServer::create(
-                $argv[1],
-                './node_modules/.bin/playwright run-server --host %s --port %d --mode launchServer',
-                '127.0.0.1',
-                (int) $argv[2],
-                'Listening on',
-            );
-            $server->start();
-            $process = new ReflectionProperty($server, 'systemProcess')->getValue($server);
-            echo $process->getPid().PHP_EOL;
-            sleep(30);
-            PHP,
+        <<<'PHP_WRAP'
+        require $argv[1].'/vendor/autoload.php';
+        $server = \Pest\Browser\Playwright\Servers\PlaywrightNpmServer::create(
+            $argv[1],
+            './node_modules/.bin/playwright run-server --host %s --port %d --mode launchServer',
+            '127.0.0.1',
+            (int) $argv[2],
+            'Listening on',
+        );
+        $server->start();
+        $process = new ReflectionProperty($server, 'systemProcess')->getValue($server);
+        echo $process->getPid().PHP_EOL;
+        sleep(30);
+        PHP_WRAP,
         $root,
         (string) $port,
     ], $root, ['PEST_BROWSER_STATE_FILE' => $stateFile], timeout: 15);

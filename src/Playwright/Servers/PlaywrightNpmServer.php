@@ -149,7 +149,7 @@ final class PlaywrightNpmServer implements PlaywrightServer
 
     private function restoreSigtermHandler(): void
     {
-        if ($this->sigtermHandler === null) {
+        if (! $this->sigtermHandler instanceof \Closure) {
             return;
         }
 
