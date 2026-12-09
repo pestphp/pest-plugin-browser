@@ -126,41 +126,6 @@ final class PlaywrightNpmServer implements PlaywrightServer
         }
     }
 
-    private function registerSigtermHandler(): void
-    {
-        if (! function_exists('pcntl_signal_get_handler') || ! function_exists('posix_kill')
-            || pcntl_signal_get_handler(SIGTERM) !== SIG_DFL) {
-            return;
-        }
-
-        $handler = function (): void {
-            try {
-                $this->stop();
-            } finally {
-                posix_kill((int) getmypid(), SIGTERM);
-            }
-        };
-
-        if (pcntl_signal(SIGTERM, $handler)) {
-            $this->sigtermHandler = $handler;
-            $this->asyncSignals = pcntl_async_signals(true);
-        }
-    }
-
-    private function restoreSigtermHandler(): void
-    {
-        if (! $this->sigtermHandler instanceof \Closure) {
-            return;
-        }
-
-        if (pcntl_signal_get_handler(SIGTERM) === $this->sigtermHandler) {
-            pcntl_signal(SIGTERM, SIG_DFL);
-            pcntl_async_signals($this->asyncSignals);
-        }
-
-        $this->sigtermHandler = null;
-    }
-
     /**
      * Flushes the process.
      */
@@ -189,6 +154,41 @@ final class PlaywrightNpmServer implements PlaywrightServer
         }
 
         return sprintf('%s:%d', $this->host, $this->port);
+    }
+
+    private function registerSigtermHandler(): void
+    {
+        if (! function_exists('pcntl_signal_get_handler') || ! function_exists('posix_kill')
+            || pcntl_signal_get_handler(SIGTERM) !== SIG_DFL) {
+            return;
+        }
+
+        $handler = function (): void {
+            try {
+                $this->stop();
+            } finally {
+                posix_kill((int) getmypid(), SIGTERM);
+            }
+        };
+
+        if (pcntl_signal(SIGTERM, $handler)) {
+            $this->sigtermHandler = $handler;
+            $this->asyncSignals = pcntl_async_signals(true);
+        }
+    }
+
+    private function restoreSigtermHandler(): void
+    {
+        if (! $this->sigtermHandler instanceof Closure) {
+            return;
+        }
+
+        if (pcntl_signal_get_handler(SIGTERM) === $this->sigtermHandler) {
+            pcntl_signal(SIGTERM, SIG_DFL);
+            pcntl_async_signals($this->asyncSignals);
+        }
+
+        $this->sigtermHandler = null;
     }
 
     /**

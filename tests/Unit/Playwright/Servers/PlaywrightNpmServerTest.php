@@ -109,8 +109,8 @@ it('stops Playwright when the PHP process receives SIGTERM', function (): void {
     $serverPid = null;
     try {
         $process->start();
-        expect($process->waitUntil(static fn (string $type, string $output): bool => $type === Process::OUT && ctype_digit(trim($output))))->toBeTrue();
-        $serverPid = (int) trim($process->getOutput());
+        expect($process->waitUntil(static fn (string $type, string $output): bool => $type === Process::OUT && ctype_digit(mb_trim($output))))->toBeTrue();
+        $serverPid = (int) mb_trim($process->getOutput());
         expect($serverPid)->toBeGreaterThan(1);
         $process->signal(SIGTERM);
 
