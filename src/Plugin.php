@@ -53,6 +53,10 @@ final class Plugin implements Bootable, HandlesArguments, Terminable // @pest-ar
             ->addTestCaseMethodFilter(new UsesBrowserTestCaseMethodFilter());
 
         pest()->afterEach(function (): void {
+            if (! Playwright::hasContexts() && ! ServerManager::instance()->hasHttp()) {
+                return;
+            }
+
             /** @var TestStatus $status */
             $status = $this->status(); // @phpstan-ignore-line
 
@@ -65,7 +69,7 @@ final class Plugin implements Bootable, HandlesArguments, Terminable // @pest-ar
             ServerManager::instance()->http()->flush();
 
             Playwright::reset();
-        })->in($this->in());
+        })->in(TestSuite::getInstance()->rootPath);
     }
 
     /**
@@ -234,14 +238,6 @@ final class Plugin implements Bootable, HandlesArguments, Terminable // @pest-ar
         $decoded = json_decode($arguments, true, 512, JSON_THROW_ON_ERROR);
 
         return $decoded;
-    }
-
-    /**
-     * Returns the path where the test files are located.
-     */
-    private function in(): string
-    {
-        return TestSuite::getInstance()->rootPath.DIRECTORY_SEPARATOR.TestSuite::getInstance()->testPath;
     }
 
     /**
