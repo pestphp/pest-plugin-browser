@@ -668,7 +668,7 @@ final readonly class Locator
      */
     public function setInputFiles(string|array $path): void
     {
-        $path = is_array($path) ? $path : [$path];
+        $path = is_array($path) ? array_values($path) : [$path];
 
         $params = ['payloads' => array_map([$this, 'mapInputFile'], $path)];
         $response = $this->sendMessage('setInputFiles', $params);
