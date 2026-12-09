@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Pest\Browser\Api;
 
+use Closure;
 use Pest\Browser\Exceptions\BrowserExpectationFailedException;
 use Pest\Browser\Execution;
 use Pest\Browser\Playwright\Page;
@@ -11,23 +12,26 @@ use Pest\Browser\Playwright\Playwright;
 use Pest\Browser\Playwright\Tracing;
 use Pest\Browser\ServerManager;
 use Pest\Browser\Support\Step;
+use PHPUnit\Framework\Assert;
 use PHPUnit\Framework\ExpectationFailedException;
 use Throwable;
 
 /**
  * @mixin Webpage
  */
-final readonly class AwaitableWebpage
+final class AwaitableWebpage
 {
+    use Concerns\Extendable;
+
     /**
      * Creates a new awaitable webpage instance.
      *
      * @param  array<int, string>  $nonAwaitableMethods
      */
     public function __construct(
-        private Page $page,
-        private string $initialUrl,
-        private array $nonAwaitableMethods = [
+        private readonly Page $page,
+        private readonly string $initialUrl,
+        private readonly array $nonAwaitableMethods = [
             'assertScreenshotMatches',
             'assertNoAccessibilityIssues',
             // Retrying this action would append the value to what was already typed.
@@ -42,6 +46,14 @@ final readonly class AwaitableWebpage
             'keys',
             'drag',
             'append',
+            // Retrying would run the whole callback again, and with it every action
+            // inside that already reached the page.
+            'withKeyDown',
+            // Same as withKeyDown: a retry runs the whole callback again, so a click
+            // inside a frame that already reached the page would fire twice.
+            'withinFrame',
+            // submit() is a click on the form's submit button.
+            'submit',
             // Retrying can start another load or traverse another history entry. Let
             // Playwright wait within a single navigation attempt.
             'navigate',
@@ -60,6 +72,16 @@ final readonly class AwaitableWebpage
      */
     public function __call(string $name, array $arguments): mixed
     {
+        if (self::hasExtend($name)) {
+            $extend = $this->bindExtend(self::$extends[$name]);
+
+            // Not retried as a whole: the page calls inside the extend already wait on their
+            // own, and a retry would repeat every action that already reached the page.
+            $result = $this->step($name, $arguments, fn (): mixed => $extend(...$arguments));
+
+            return $result === null && self::returnsNothing($extend) ? $this : $result;
+        }
+
         $webpage = new Webpage($this->page, $this->initialUrl);
 
         $call = in_array($name, $this->nonAwaitableMethods, true) || Playwright::timeout() <= 1000
@@ -70,22 +92,15 @@ final readonly class AwaitableWebpage
                 fn () => $webpage->{$name}(...$arguments),
             );
 
+        $assertionCount = Assert::getCount();
+
         try {
-            $tracing = $this->page->context()->tracing();
-
-            if ($tracing instanceof Tracing && $tracing->path() !== null) {
-                $caller = debug_backtrace(DEBUG_BACKTRACE_IGNORE_ARGS, 1)[0];
-
-                $result = $tracing->group(
-                    Step::title($name, $arguments),
-                    $caller['file'] ?? null,
-                    $caller['line'] ?? null,
-                    $call,
-                );
-            } else {
-                $result = $call();
-            }
+            $result = $this->step($name, $arguments, $call);
         } catch (ExpectationFailedException $e) {
+            if (Assert::getCount() === $assertionCount) {
+                expect(true)->toBeTrue();
+            }
+
             ServerManager::instance()->http()->throwLastThrowableIfNeeded();
 
             try {
@@ -110,5 +125,29 @@ final readonly class AwaitableWebpage
     public function page(): Page
     {
         return $this->page;
+    }
+
+    /**
+     * Runs the given call, grouped under the method's name in the trace when tracing.
+     *
+     * @param  array<int, mixed>  $arguments
+     */
+    private function step(string $name, array $arguments, Closure $call): mixed
+    {
+        $tracing = $this->page->context()->tracing();
+
+        if (! $tracing instanceof Tracing || $tracing->path() === null) {
+            return $call();
+        }
+
+        // Frame 0 is the call from __call(), frame 1 is the call into __call().
+        $caller = debug_backtrace(DEBUG_BACKTRACE_IGNORE_ARGS, 2)[1];
+
+        return $tracing->group(
+            Step::title($name, $arguments),
+            $caller['file'] ?? null,
+            $caller['line'] ?? null,
+            $call,
+        );
     }
 }

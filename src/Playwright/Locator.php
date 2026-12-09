@@ -6,6 +6,7 @@ namespace Pest\Browser\Playwright;
 
 use Generator;
 use Pest\Browser\Playwright\Concerns\InteractsWithPlaywright;
+use Pest\Browser\Support\JavaScriptSerializer;
 use Pest\Browser\Support\Selector;
 use RuntimeException;
 
@@ -462,6 +463,19 @@ final readonly class Locator
     }
 
     /**
+     * Evaluates a JavaScript function with all elements matching this locator.
+     */
+    public function evaluateAll(string $pageFunction, mixed $arg = null): mixed
+    {
+        $response = $this->sendMessage('evalOnSelectorAll', [
+            'expression' => $pageFunction,
+            'arg' => JavaScriptSerializer::serializeArgument($arg),
+        ]);
+
+        return $this->processResultResponse($response);
+    }
+
+    /**
      * Count the number of elements matching this locator.
      */
     public function count(): int
@@ -726,6 +740,12 @@ final readonly class Locator
     public function frameLocator(string $selector): self
     {
         $directLocator = new self($this->frameGuid, $selector, $this->strictMode);
+
+        // Wait for the element first: `contentFrame()` does not wait, so an iframe that is
+        // still being inserted would be treated as a container and the lookup below would
+        // wait for an `iframe` inside the iframe itself, which can never match.
+        $directLocator->waitFor(['state' => 'attached']);
+
         $contentFrame = null;
 
         try {

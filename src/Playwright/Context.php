@@ -122,11 +122,35 @@ final class Context
     }
 
     /**
+     * Exposes a binding on pages created in this context.
+     */
+    public function exposeBinding(string $name): self
+    {
+        $response = $this->sendMessage('exposeBinding', ['name' => $name]);
+        $this->processVoidResponse($response);
+
+        return $this;
+    }
+
+    /**
      * Adds a script which will be evaluated.
      */
     public function addInitScript(string $script): self
     {
         $response = $this->sendMessage('addInitScript', ['source' => $script]);
+        $this->processVoidResponse($response);
+
+        return $this;
+    }
+
+    /**
+     * Adds cookies to the browser context.
+     *
+     * @param  array<int, array<string, mixed>>  $cookies
+     */
+    public function addCookies(array $cookies): self
+    {
+        $response = $this->sendMessage('addCookies', ['cookies' => $cookies]);
         $this->processVoidResponse($response);
 
         return $this;

@@ -52,3 +52,39 @@ it('discards the trace when it is not needed', function (): void {
         ->and(Tracing::isRecording())->toBeFalse()
         ->and(__DIR__.'/Traces/tracing-discarded.zip')->not->toBeFile();
 });
+
+it('retains the final DOM snapshot when a handle is the last traced operation', function (string $method): void {
+    Route::get('/', fn (): string => '<button>Hello World</button>');
+
+    $webpage = visit('/');
+    $page = $webpage->page();
+    $page->context()->tracing()?->start('tracing-final-'.$method);
+
+    match ($method) {
+        'evaluateExpressionHandle' => $page->evaluateHandle('() => ({ value: "hello" })'),
+        'querySelector' => $page->locator('button')->elementHandle(),
+    };
+
+    $paths = Tracing::stopAll(save: true);
+    $zip = new ZipArchive;
+    $zip->open($paths[0]);
+    $trace = (string) $zip->getFromName('trace.trace');
+    $zip->close();
+    unlink($paths[0]);
+
+    $events = array_map(
+        fn (string $line): array => json_decode($line, true, flags: JSON_THROW_ON_ERROR),
+        array_filter(explode("\n", $trace)),
+    );
+    $calls = array_values(array_filter($events, fn (array $event): bool => ($event['type'] ?? null) === 'before' && ($event['method'] ?? null) === $method));
+
+    expect($calls)->toHaveCount(1);
+
+    $snapshots = array_filter($events, fn (array $event): bool => ($event['type'] ?? null) === 'frame-snapshot'
+        && ($event['snapshot']['callId'] ?? null) === $calls[0]['callId']
+        && ($event['snapshot']['phase'] ?? null) === 'after');
+
+    expect($snapshots)->not->toBeEmpty();
+
+    $webpage->assertNoJavaScriptErrors();
+})->with(['evaluateExpressionHandle', 'querySelector']);

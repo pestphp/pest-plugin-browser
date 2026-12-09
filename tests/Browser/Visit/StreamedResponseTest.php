@@ -90,3 +90,132 @@ it('delivers every server-sent event to the browser', function (): void {
 
     expect($page->text('#received'))->toBe('first,second');
 });
+
+it('may serve a streamed response that flushes the output buffer', function (): void {
+    Route::get('/', fn (): string => '<div>Home</div>');
+    Route::get('/flushed', fn (): StreamedResponse => response()->stream(
+        function (): void {
+            echo 'first,';
+            ob_flush();
+            flush();
+            echo 'second';
+        },
+        200,
+        ['Content-Type' => 'text/plain'],
+    ));
+
+    $page = visit('/');
+
+    $page->assertScript("async () => (await fetch('/flushed')).text()", 'first,second');
+});
+
+it('may serve a streamed response that cleans the output buffer', function (): void {
+    Route::get('/', fn (): string => '<div>Home</div>');
+    Route::get('/cleaned', fn (): StreamedResponse => response()->stream(
+        function (): void {
+            echo 'discarded';
+            ob_clean();
+            echo 'kept';
+        },
+        200,
+        ['Content-Type' => 'text/plain'],
+    ));
+
+    $page = visit('/');
+
+    $page->assertScript("async () => (await fetch('/cleaned')).text()", 'kept');
+});
+
+it('may serve a streamed response that closes the output buffer', function (): void {
+    Route::get('/', fn (): string => '<div>Home</div>');
+    Route::get('/closed', fn (): StreamedResponse => response()->stream(
+        function (): void {
+            echo 'first,';
+            ob_end_flush();
+            echo 'second';
+        },
+        200,
+        ['Content-Type' => 'text/plain'],
+    ));
+
+    $page = visit('/');
+
+    $page->assertScript("async () => (await fetch('/closed')).text()", 'first,second');
+});
+
+it('may serve a streamed response that closes two output buffers', function (): void {
+    Route::get('/', fn (): string => '<div>Home</div>');
+    Route::get('/closed-twice', fn (): StreamedResponse => response()->stream(
+        function (): void {
+            echo 'first,';
+            ob_end_flush();
+            ob_end_flush();
+            echo 'second';
+        },
+        200,
+        ['Content-Type' => 'text/plain'],
+    ));
+
+    $page = visit('/');
+
+    $page->assertScript("async () => (await fetch('/closed-twice')).text()", 'first,second');
+});
+
+it('keeps earlier test output when a streamed response flushes after closing two output buffers', function (): void {
+    Route::get('/', fn (): string => '<div>Home</div>');
+    Route::get('/flushed-after-closing', fn (): StreamedResponse => response()->stream(
+        function (): void {
+            echo 'first,';
+            ob_end_flush();
+            ob_end_flush();
+            echo 'second,';
+            ob_flush();
+            flush();
+            echo 'third';
+        },
+        200,
+        ['Content-Type' => 'text/plain'],
+    ));
+
+    echo 'earlier';
+
+    $page = visit('/');
+
+    $page->assertScript("async () => (await fetch('/flushed-after-closing')).text()", 'first,second,third');
+
+    $this->expectOutputString('earlier');
+});
+
+it('may serve a streamed response that discards and closes the output buffer', function (): void {
+    Route::get('/', fn (): string => '<div>Home</div>');
+    Route::get('/discarded', fn (): StreamedResponse => response()->stream(
+        function (): void {
+            echo 'discarded';
+            ob_end_clean();
+            echo 'kept';
+        },
+        200,
+        ['Content-Type' => 'text/plain'],
+    ));
+
+    $page = visit('/');
+
+    $page->assertScript("async () => (await fetch('/discarded')).text()", 'kept');
+});
+
+it('may serve a streamed response that leaves an output buffer open', function (): void {
+    Route::get('/', fn (): string => '<div>Home</div>');
+    Route::get('/open', fn (): StreamedResponse => response()->stream(
+        function (): void {
+            echo 'first,';
+            ob_start();
+            echo 'second';
+        },
+        200,
+        ['Content-Type' => 'text/plain'],
+    ));
+
+    $page = visit('/');
+
+    $page->assertScript("async () => (await fetch('/open')).text()", 'first,second');
+});
