@@ -73,20 +73,21 @@ final class PlaywrightNpmServer implements PlaywrightServer
         // `exec` makes the shell replace itself with node, so stop() signals the
         // server itself. Without it, PHP's `sh -c` wrapper receives the signal and
         // node is re-parented to PID 1 together with the browsers it launched.
-        $this->systemProcess = SystemProcess::fromShellCommandline($this->execPrefix().sprintf(
+        $process = SystemProcess::fromShellCommandline($this->execPrefix().sprintf(
             $this->command,
             $this->host,
             $this->port,
         ), $this->baseDirectory, [
             'APP_URL' => sprintf('http://%s:%d', $this->host, $this->port),
         ]);
+        $this->systemProcess = $process;
 
-        $this->systemProcess->setTimeout(0);
+        $process->setTimeout(0);
 
-        $this->systemProcess->start();
+        $process->start();
         $this->registerSigtermHandler();
 
-        $this->systemProcess->waitUntil(
+        $process->waitUntil(
             fn (string $type, string $output): bool => str_contains($output, $this->until)
         );
 
