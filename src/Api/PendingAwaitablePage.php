@@ -229,6 +229,7 @@ final class PendingAwaitablePage
             'locale' => 'en-US',
             'timezoneId' => 'UTC',
             'colorScheme' => Playwright::defaultColorScheme()->value,
+            'ignoreHTTPSErrors' => true,
             ...$this->device->context(),
             ...$options,
         ]);
