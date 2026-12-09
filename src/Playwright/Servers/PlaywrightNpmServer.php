@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Pest\Browser\Playwright\Servers;
 
+use Closure;
 use Pest\Browser\Contracts\PlaywrightServer;
 use Pest\Browser\Exceptions\PlaywrightNotInstalledException;
 use Pest\Browser\Exceptions\PlaywrightOutdatedException;
@@ -32,6 +33,10 @@ final class PlaywrightNpmServer implements PlaywrightServer
      * Whether this process wrote the state file that the parallel workers read.
      */
     private bool $persistedStateFile = false;
+
+    private ?Closure $sigtermHandler = null;
+
+    private bool $asyncSignals = false;
 
     /**
      * Creates a new playwright npm server instance.
@@ -68,19 +73,21 @@ final class PlaywrightNpmServer implements PlaywrightServer
         // `exec` makes the shell replace itself with node, so stop() signals the
         // server itself. Without it, PHP's `sh -c` wrapper receives the signal and
         // node is re-parented to PID 1 together with the browsers it launched.
-        $this->systemProcess = SystemProcess::fromShellCommandline($this->execPrefix().sprintf(
+        $process = SystemProcess::fromShellCommandline($this->execPrefix().sprintf(
             $this->command,
             $this->host,
             $this->port,
         ), $this->baseDirectory, [
             'APP_URL' => sprintf('http://%s:%d', $this->host, $this->port),
         ]);
+        $this->systemProcess = $process;
 
-        $this->systemProcess->setTimeout(0);
+        $process->setTimeout(0);
 
-        $this->systemProcess->start();
+        $process->start();
+        $this->registerSigtermHandler();
 
-        $this->systemProcess->waitUntil(
+        $process->waitUntil(
             fn (string $type, string $output): bool => str_contains($output, $this->until)
         );
 
@@ -103,6 +110,8 @@ final class PlaywrightNpmServer implements PlaywrightServer
      */
     public function stop(): void
     {
+        $this->restoreSigtermHandler();
+
         if ($this->systemProcess instanceof SystemProcess && $this->isRunning()) {
             // Give node a moment to close its browsers on SIGTERM before Symfony
             // escalates to SIGKILL; the browsers exit on their own once node is gone.
@@ -146,6 +155,41 @@ final class PlaywrightNpmServer implements PlaywrightServer
         }
 
         return sprintf('%s:%d', $this->host, $this->port);
+    }
+
+    private function registerSigtermHandler(): void
+    {
+        if (! function_exists('pcntl_signal_get_handler') || ! function_exists('posix_kill')
+            || pcntl_signal_get_handler(SIGTERM) !== SIG_DFL) {
+            return;
+        }
+
+        $handler = function (): void {
+            try {
+                $this->stop();
+            } finally {
+                posix_kill((int) getmypid(), SIGTERM);
+            }
+        };
+
+        if (pcntl_signal(SIGTERM, $handler)) {
+            $this->sigtermHandler = $handler;
+            $this->asyncSignals = pcntl_async_signals(true);
+        }
+    }
+
+    private function restoreSigtermHandler(): void
+    {
+        if (! $this->sigtermHandler instanceof Closure) {
+            return;
+        }
+
+        if (pcntl_signal_get_handler(SIGTERM) === $this->sigtermHandler) {
+            pcntl_signal(SIGTERM, SIG_DFL);
+            pcntl_async_signals($this->asyncSignals);
+        }
+
+        $this->sigtermHandler = null;
     }
 
     /**
