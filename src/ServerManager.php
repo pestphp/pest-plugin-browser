@@ -70,7 +70,7 @@ final class ServerManager
 
             $this->playwright = PlaywrightNpmServer::create(
                 PackageJsonDirectory::find(),
-                '.'.DIRECTORY_SEPARATOR.'node_modules'.DIRECTORY_SEPARATOR.'.bin'.DIRECTORY_SEPARATOR.'playwright run-server --host %s --port %d --mode launchServer',
+                '.'.DIRECTORY_SEPARATOR.'node_modules'.DIRECTORY_SEPARATOR.'.bin'.DIRECTORY_SEPARATOR.'playwright run-server --host %s --port %d --mode launchServer --unsafe',
                 $host,
                 $port,
                 'Listening on',
