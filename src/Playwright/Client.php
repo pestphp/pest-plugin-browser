@@ -8,6 +8,8 @@ use Amp\Websocket\Client\WebsocketConnection;
 use Amp\Websocket\WebsocketMessage;
 use Generator;
 use Pest\Browser\Exceptions\PlaywrightOutdatedException;
+use Pest\Browser\Exceptions\PluginNotLoadedException;
+use Pest\Browser\Plugin;
 use Pest\Browser\Support\JavaScriptSerializer;
 use PHPUnit\Framework\ExpectationFailedException;
 use RuntimeException;
@@ -106,7 +108,11 @@ final class Client
             $this->recordStack($requestId);
         }
 
-        assert($this->websocketConnection instanceof WebsocketConnection, 'WebSocket client is not connected.');
+        if (! $this->websocketConnection instanceof WebsocketConnection) {
+            throw Plugin::$loaded
+                ? new RuntimeException('WebSocket client is not connected.')
+                : new PluginNotLoadedException();
+        }
 
         $timeout = is_numeric($params['timeout'] ?? null) ? (int) $params['timeout'] : $this->timeout;
 
