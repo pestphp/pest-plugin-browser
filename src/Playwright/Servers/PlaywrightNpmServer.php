@@ -9,6 +9,7 @@ use Pest\Browser\Exceptions\PlaywrightNotInstalledException;
 use Pest\Browser\Exceptions\PlaywrightOutdatedException;
 use Pest\Browser\Playwright\Playwright;
 use RuntimeException;
+use Symfony\Component\Process\InputStream;
 use Symfony\Component\Process\Process as SystemProcess;
 
 /**
@@ -77,6 +78,11 @@ final class PlaywrightNpmServer implements PlaywrightServer
         ]);
 
         $this->systemProcess->setTimeout(0);
+
+        // Playwright 1.66+ exits as soon as its stdin closes, and Symfony closes
+        // that pipe right after start() when the process has no input. An input
+        // stream that is never closed keeps the pipe open until stop().
+        $this->systemProcess->setInput(new InputStream());
 
         $this->systemProcess->start();
 
