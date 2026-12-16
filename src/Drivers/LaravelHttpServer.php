@@ -311,8 +311,6 @@ final class LaravelHttpServer implements HttpServer
      */
     private function handleRequest(AmpRequest $request): Response
     {
-        GlobalState::flush();
-
         // A document navigation starts a fresh page lifecycle, so any throwable
         // left by the previous page must go here. Do not clear it when a
         // subrequest succeeds: a stylesheet/script/XHR belongs to the current
@@ -383,6 +381,10 @@ final class LaravelHttpServer implements HttpServer
 
         // The container is reused, so flush stale queued cookies (FPM/Octane start fresh).
         app()->make(CookieJar::class)->flushQueuedCookies();
+
+        // Flush after the last suspension point, otherwise a request that suspends
+        // before this one renders keeps this request's state (e.g. Livewire scripts).
+        GlobalState::flush();
 
         $scopedInstances = $this->scopedInstances();
 
