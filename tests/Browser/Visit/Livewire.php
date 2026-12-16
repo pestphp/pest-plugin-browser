@@ -3,8 +3,11 @@
 declare(strict_types=1);
 
 use Illuminate\Support\Facades\Artisan;
+use Illuminate\Support\Facades\Route;
 use Livewire\Component;
 use Pest\Browser\Api\Livewire;
+
+use function Livewire\store;
 
 beforeEach(function (): void {
     if (! file_exists(base_path('.env'))) {
@@ -54,3 +57,16 @@ it('may visit an anonymous component', function (bool $useClassName): void {
     'instance' => false,
     'class name' => true,
 ]);
+
+it('starts every request with an empty data store', function (): void {
+    Route::get('/data-store-probe', function (): string {
+        $visits = store()->get('visits', 0);
+
+        store()->set('visits', $visits + 1);
+
+        return 'visits: '.$visits;
+    });
+
+    visit('/data-store-probe')->assertSee('visits: 0');
+    visit('/data-store-probe')->assertSee('visits: 0');
+});
