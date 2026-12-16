@@ -86,7 +86,7 @@ final class Client
             ]);
 
             $this->websocketConnection = connect(
-                "ws://$url?browser=$browser&launch-options=$launchOptions",
+                "ws://$url?browser=$browser&connect=first&launch-options=$launchOptions",
             );
         }
     }
