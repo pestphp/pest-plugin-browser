@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Pest\Browser\Support;
 
+use Pest\Browser\Playwright\Element;
 use Pest\Browser\Playwright\Locator;
 use Pest\Browser\Playwright\Page;
 use PHPUnit\Framework\ExpectationFailedException;
@@ -27,12 +28,31 @@ final readonly class GuessLocator
      */
     public function for(string $selector, ?string $value = null): Locator
     {
+        $cssSelector = null;
+
         if (Selector::isExplicit($selector)) {
+            $cssSelector = $selector;
+
             if ($value !== null) {
-                $selector .= sprintf('[value=%s]', Selector::escapeForAttributeSelectorOrRegex($value, true));
+                $cssSelector .= sprintf('[value=%s]', Selector::escapeForAttributeSelectorOrRegex($value, true));
             }
 
-            return $this->page->locator($selector);
+            $locator = $this->page->locator($cssSelector);
+
+            if (Selector::startsLikeSelector($selector)) {
+                return $locator;
+            }
+
+            // Text, ids and names such as "Email *", "form.name" or "test.com" look like CSS too, so the
+            // selector is used as CSS when it matches, and is otherwise also tried as an id, name or text.
+            try {
+                if ($locator->first()->elementHandle() instanceof Element) {
+                    return $locator;
+                }
+            } catch (ExpectationFailedException) {
+                // Not valid CSS, such as "Email:" or "Price (USD)"
+                $cssSelector = null;
+            }
         }
 
         if (Selector::isDataTest($selector)) {
@@ -55,8 +75,8 @@ final readonly class GuessLocator
             );
         }
 
-        foreach (['[id="%s"]', '[name="%s"]'] as $format) {
-            $formattedSelector = sprintf($format, $selector);
+        foreach (['[id=%s]', '[name=%s]'] as $format) {
+            $formattedSelector = sprintf($format, Selector::escapeForAttributeSelectorOrRegex($selector, true));
 
             if ($value !== null) {
                 $formattedSelector .= sprintf('[value=%s]', Selector::escapeForAttributeSelectorOrRegex($value, true));
@@ -69,6 +89,23 @@ final readonly class GuessLocator
             if ($locator->count() > 0) {
                 return $locator;
             }
+        }
+
+        if ($cssSelector !== null) {
+            if ($value !== null) {
+                return $this->page->locator($cssSelector);
+            }
+
+            // Nothing matches yet, so wait for an element that matches the selector as CSS or as text
+            $cssOrTextSelector = sprintf(
+                '%s >> internal:or=%s',
+                $cssSelector,
+                json_encode(Selector::getByTextSelector($selector, true), JSON_THROW_ON_ERROR),
+            );
+
+            return $this->page->unstrict(
+                fn (): Locator => $this->page->locator($cssOrTextSelector),
+            );
         }
 
         if ($value !== null) {

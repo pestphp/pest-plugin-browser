@@ -50,3 +50,26 @@ it('can fill an input with exact match css selectors', function (string $selecto
     '[name$="username"]',
     'input[name="username"]',
 ]);
+
+it('may fill an input by a label that looks like a css selector', function (): void {
+    Route::get('/', fn (): string => '
+        <label for="description">Description *</label>
+        <input type="text" id="description">
+    ');
+
+    $page = visit('/');
+
+    $page->fill('Description *', 'Zircon ring');
+
+    expect($page->value('#description'))->toBe('Zircon ring');
+});
+
+it('may fill an input by an id or name that looks like a css selector', function (string $attribute): void {
+    Route::get('/', fn (): string => '<input type="text" '.$attribute.'="form.name">');
+
+    $page = visit('/');
+
+    $page->fill('form.name', 'John Doe');
+
+    expect($page->value('['.$attribute.'="form.name"]'))->toBe('John Doe');
+})->with(['id', 'name']);

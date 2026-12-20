@@ -245,6 +245,18 @@ it('properly detects explicit selectors', function (): void {
         ->and(Selector::isExplicit('Mr. Nuno Maduro'))->toBeFalse();
 });
 
+it('properly detects selectors that start like a selector', function (): void {
+    expect(Selector::startsLikeSelector('#test'))->toBeTrue()
+        ->and(Selector::startsLikeSelector('.test'))->toBeTrue()
+        ->and(Selector::startsLikeSelector('[name="test"]'))->toBeTrue()
+        ->and(Selector::startsLikeSelector('internal:text="test"s'))->toBeTrue()
+
+        // These look like CSS, but may also be text, an id or a name
+        ->and(Selector::startsLikeSelector('button[name="test"]'))->toBeFalse()
+        ->and(Selector::startsLikeSelector('form.name'))->toBeFalse()
+        ->and(Selector::startsLikeSelector('Email *'))->toBeFalse();
+});
+
 it('properly detects data-test selectors', function (): void {
     expect(Selector::isDataTest('@test'))->toBeTrue()
         ->and(Selector::isDataTest('test'))->toBeFalse();
