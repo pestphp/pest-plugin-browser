@@ -672,7 +672,7 @@ final readonly class Locator
     {
         $path = is_array($path) ? array_values($path) : [$path];
 
-        $params = ['payloads' => array_map([$this, 'mapInputFile'], $path)];
+        $params = ['payloads' => array_map($this->mapInputFile(...), $path)];
         $response = $this->sendMessage('setInputFiles', $params);
 
         $this->processVoidResponse($response);
@@ -793,7 +793,12 @@ final readonly class Locator
         $element->waitForElementState($state, $options);
     }
 
-    protected function mapInputFile(string $path): array
+    /**
+     * Read the given file into a Playwright file payload.
+     *
+     * @return array{name: string, mimeType: string, buffer: string}
+     */
+    private function mapInputFile(string $path): array
     {
         $contents = @file_get_contents($path);
 

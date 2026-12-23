@@ -68,7 +68,7 @@ it('may attach multiple files to a file input', function (): void {
     $page->attach('avatar', $tempFiles);
 
     // Check that the files are attached
-    $fileNames = array_map(fn ($file) => basename($file), $tempFiles);
+    $fileNames = array_map(basename(...), $tempFiles);
     expect($page->script('() => document.querySelector("input[name=avatar]").files.length'))->toBe(count($tempFiles));
     expect($page->script('() => Array.from(document.querySelector("input[name=avatar]").files, file => file.name)'))->toBe($fileNames);
 
@@ -98,7 +98,7 @@ it('may attach multiple files from a non-sequential array', function (): void {
     $page->attach('avatar', $tempFiles);
 
     // Check that the files are attached
-    $fileNames = array_values(array_map(fn ($file) => basename($file), $tempFiles));
+    $fileNames = array_values(array_map(basename(...), $tempFiles));
     expect($page->script('() => Array.from(document.querySelector("input[name=avatar]").files, file => file.name)'))->toBe($fileNames);
 
     // Clean up
