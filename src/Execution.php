@@ -22,6 +22,13 @@ use function Amp\delay;
 final class Execution
 {
     /**
+     * The pauses before each retry of a failing expectation, in seconds; the last one repeats.
+     *
+     * These are the first steps Playwright waits between retries of an action.
+     */
+    private const array RETRY_PAUSES = [0, 0.02, 0.05, 0.1];
+
+    /**
      * Either the current context
      */
     private bool $waiting = false;
@@ -125,6 +132,8 @@ final class Execution
 
         $end = hrtime(true) + ($timeout * 1_000_000);
 
+        $retries = 0;
+
         while (hrtime(true) < $end) {
             // Each attempt gets what is left of the configured timeout, not a fixed
             // second. An operation that fits the timeout then finishes on its first
@@ -140,7 +149,11 @@ final class Execution
 
             $this->resetAssertions($originalCount);
 
-            self::instance()->tick();
+            // Retrying at once keeps the test, the Playwright server and the browser busy for as long as
+            // the expectation fails. The HTTP server still answers the page during the pause.
+            $pause = self::RETRY_PAUSES[min($retries++, count(self::RETRY_PAUSES) - 1)];
+
+            delay(max(0, min($pause, ($end - hrtime(true)) / 1_000_000_000)));
         }
 
         return $callback();
