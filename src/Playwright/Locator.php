@@ -665,6 +665,8 @@ final readonly class Locator
 
     /**
      * Set input files for a file input element.
+     *
+     * @param  string|array<array-key, string>  $path
      */
     public function setInputFiles(string|array $path): void
     {
