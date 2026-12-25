@@ -5,7 +5,9 @@ declare(strict_types=1);
 use Amp\Websocket\Client\WebsocketConnection;
 use Amp\Websocket\WebsocketCloseInfo;
 use Amp\Websocket\WebsocketMessage;
+use Pest\Browser\Exceptions\PluginNotLoadedException;
 use Pest\Browser\Playwright\Client;
+use Pest\Browser\Plugin;
 use PHPUnit\Framework\ExpectationFailedException;
 
 it('reports a closed connection, with its close code and reason, instead of waiting on it', function (): void {
@@ -177,4 +179,22 @@ it('still yields event frames, which carry no id', function (): void {
 
     expect($messages)->toHaveCount(2)
         ->and($messages[0]['method'])->toBe('navigated');
+});
+
+it('names the missing plugin file when the plugin was not loaded', function (): void {
+    $loaded = Plugin::$loaded;
+    Plugin::$loaded = false;
+
+    try {
+        expect(fn (): array => iterator_to_array(new Client()->execute('browser@1', 'newContext')))
+            ->toThrow(PluginNotLoadedException::class, '[vendor/pest-plugins.json] is missing');
+    } finally {
+        Plugin::$loaded = $loaded;
+    }
+});
+
+it('reports a missing connection as an exception when the plugin was loaded', function (): void {
+    expect(Plugin::$loaded)->toBeTrue()
+        ->and(fn (): array => iterator_to_array(new Client()->execute('browser@1', 'newContext')))
+        ->toThrow(RuntimeException::class, 'WebSocket client is not connected.');
 });

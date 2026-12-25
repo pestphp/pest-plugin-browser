@@ -40,10 +40,17 @@ final class Plugin implements Bootable, HandlesArguments, Terminable // @pest-ar
     public static bool $booted = false;
 
     /**
+     * Indicates whether Pest has loaded the plugin, in this process.
+     */
+    public static bool $loaded = false;
+
+    /**
      * Boots the plugin.
      */
     public function boot(): void
     {
+        self::$loaded = true;
+
         // Keep the plugin's own frames out of failure traces so a failing
         // browser check is attributed to the user's test file, not vendor code.
         ExcludeList::addDirectory(__DIR__);
