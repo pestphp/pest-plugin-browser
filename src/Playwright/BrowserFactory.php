@@ -46,8 +46,6 @@ final class BrowserFactory
         $defaultOptions = [
             'browserType' => $this->name,
             'headless' => $this->headless,
-            'ignoreHttpsErrors' => true,
-            'bypassCSP' => true,
         ];
 
         if ($this->userAgent !== null) {
