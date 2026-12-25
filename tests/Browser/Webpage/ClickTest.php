@@ -117,3 +117,41 @@ it('forwards options to the underlying click', function (): void {
 
     expect($page->text('#result'))->toBe('Right Clicked');
 });
+
+it('may click text that looks like a css selector', function (string $text): void {
+    Route::get('/', fn (): string => '
+        <button type="button" onclick="document.getElementById(\'result\').textContent = \'Clicked\'">'.$text.'</button>
+        <div id="result"></div>
+    ');
+
+    $page = visit('/');
+
+    $page->click($text);
+
+    expect($page->text('#result'))->toBe('Clicked');
+})->with([
+    'test.com',
+    'Save (draft)',
+    'Next: review',
+]);
+
+it('waits for an element that matches a css selector', function (): void {
+    Route::get('/', fn (): string => '
+        <div id="result"></div>
+        <script>
+            setTimeout(() => {
+                const button = document.createElement("button");
+                button.className = "late";
+                button.textContent = "Late";
+                button.onclick = () => document.getElementById("result").textContent = "Clicked";
+                document.body.append(button);
+            }, 500);
+        </script>
+    ');
+
+    $page = visit('/');
+
+    $page->click('button.late');
+
+    expect($page->text('#result'))->toBe('Clicked');
+});

@@ -11,10 +11,8 @@ final class Selector
      */
     public static function isExplicit(string $selector): bool
     {
-        foreach (['#', '.', '[', 'internal:'] as $s) {
-            if (str_starts_with($selector, $s)) {
-                return true;
-            }
+        if (self::startsLikeSelector($selector)) {
+            return true;
         }
 
         if (str_ends_with($selector, '[]')) {
@@ -31,6 +29,14 @@ final class Selector
 
         // A period is a CSS selector if it's followed by a valid CSS class name pattern
         return (bool) preg_match('/\.[a-zA-Z_-][a-zA-Z0-9_-]*/', $selector);
+    }
+
+    /**
+     * Check if the selector starts like a selector, so it can't be text, an id or a name.
+     */
+    public static function startsLikeSelector(string $selector): bool
+    {
+        return array_any(['#', '.', '[', 'internal:'], fn (string $s): bool => str_starts_with($selector, $s));
     }
 
     /**
