@@ -3,21 +3,27 @@
 declare(strict_types=1);
 
 use Amp\Http\Server\SocketHttpServer;
+use Amp\Socket\Socket;
 use Amp\Socket\SocketException;
 use Illuminate\Cookie\Middleware\AddQueuedCookiesToResponse;
 use Illuminate\Foundation\Http\Events\RequestHandled;
 use Illuminate\Http\Request;
+use Illuminate\Support\Facades\Blade;
 use Illuminate\Support\Facades\Context;
 use Illuminate\Support\Facades\Cookie;
 use Illuminate\Support\Facades\Event;
 use Illuminate\Support\Facades\Route;
 use Illuminate\Support\Str;
+use Livewire\Component;
+use Livewire\Livewire;
 use Pest\Browser\Drivers\LaravelHttpServer;
 use Pest\Browser\ServerManager;
 use Symfony\Component\HttpFoundation\StreamedResponse;
 
 use function Amp\async;
+use function Amp\delay;
 use function Amp\Future\awaitAll;
+use function Amp\Socket\connect;
 use function Pest\Laravel\withServerVariables;
 use function Pest\Laravel\withUnencryptedCookie;
 
@@ -340,6 +346,61 @@ it('starts once when start is called again while starting', function (): void {
         expect($connection)->not->toBeFalse();
 
         fclose($connection);
+    } finally {
+        $server->stop();
+    }
+});
+
+it('renders the Livewire script on page requests that overlap', function (): void {
+    // Livewire's script tag reads the session token, so the app needs an encryption key.
+    config(['app.key' => 'base64:'.base64_encode(str_repeat('a', 32))]);
+    app()->forgetInstance('encrypter');
+
+    $component = new class extends Component
+    {
+        public function render(): string
+        {
+            return '<div>overlap</div>';
+        }
+    };
+
+    Livewire::component('overlap-probe', $component::class);
+
+    $page = fn (): string => Blade::render('<html><head></head><body><livewire:overlap-probe /></body></html>');
+    Route::post('/overlap-a', $page);
+    Route::get('/overlap-b', $page);
+
+    $server = new LaravelHttpServer('127.0.0.1', 0);
+    $server->start();
+
+    $read = function (Socket $socket): string {
+        $response = '';
+
+        while (($chunk = $socket->read()) !== null) {
+            $response .= $chunk;
+        }
+
+        return $response;
+    };
+
+    try {
+        $overlapping = connect("tcp://127.0.0.1:{$server->port}");
+        $overlapping->write(
+            "POST /overlap-a HTTP/1.1\r\nHost: 127.0.0.1\r\nAccept: text/html\r\nConnection: close\r\nContent-Type: text/plain\r\nContent-Length: 5\r\n\r\nab",
+        );
+
+        // Let the server start the first request and wait for the rest of its body.
+        delay(0.1);
+
+        $other = connect("tcp://127.0.0.1:{$server->port}");
+        $other->write("GET /overlap-b HTTP/1.1\r\nHost: 127.0.0.1\r\nAccept: text/html\r\nConnection: close\r\n\r\n");
+        $otherResponse = $read($other);
+
+        $overlapping->write('cde');
+        $overlappingResponse = $read($overlapping);
+
+        expect($otherResponse)->toMatch('/livewire(\.min)?\.js\?id=/')
+            ->and($overlappingResponse)->toMatch('/livewire(\.min)?\.js\?id=/');
     } finally {
         $server->stop();
     }
