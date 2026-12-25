@@ -186,8 +186,10 @@ trait InteractsWithElements
 
     /**
      * Attach the given file to the field.
+     *
+     * @param  string|array<array-key, string>  $path
      */
-    public function attach(string $field, string $path): self
+    public function attach(string $field, string|array $path): self
     {
         $this->guessLocator($field)->setInputFiles($path);
 

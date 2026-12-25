@@ -665,26 +665,14 @@ final readonly class Locator
 
     /**
      * Set input files for a file input element.
+     *
+     * @param  string|array<array-key, string>  $path
      */
-    public function setInputFiles(string $path): void
+    public function setInputFiles(string|array $path): void
     {
-        $contents = @file_get_contents($path);
+        $path = is_array($path) ? array_values($path) : [$path];
 
-        if ($contents === false) {
-            throw new RuntimeException(sprintf('Unable to read file [%s].', $path));
-        }
-
-        // The Playwright server runs out of process, so it may not have access to
-        // the file system of the client. Because of that, we send the contents of
-        // the file instead of its path.
-        $mimeType = mime_content_type($path);
-
-        $params = ['payloads' => [[
-            'name' => basename($path),
-            'mimeType' => $mimeType === false ? 'application/octet-stream' : $mimeType,
-            'buffer' => base64_encode($contents),
-        ]]];
-
+        $params = ['payloads' => array_map($this->mapInputFile(...), $path)];
         $response = $this->sendMessage('setInputFiles', $params);
 
         $this->processVoidResponse($response);
@@ -803,6 +791,31 @@ final readonly class Locator
             throw new RuntimeException('Element not found');
         }
         $element->waitForElementState($state, $options);
+    }
+
+    /**
+     * Read the given file into a Playwright file payload.
+     *
+     * @return array{name: string, mimeType: string, buffer: string}
+     */
+    private function mapInputFile(string $path): array
+    {
+        $contents = @file_get_contents($path);
+
+        if ($contents === false) {
+            throw new RuntimeException(sprintf('Unable to read file [%s].', $path));
+        }
+
+        // The Playwright server runs out of process, so it may not have access to
+        // the file system of the client. Because of that, we send the contents of
+        // the file instead of its path.
+        $mimeType = mime_content_type($path);
+
+        return [
+            'name' => basename($path),
+            'mimeType' => $mimeType === false ? 'application/octet-stream' : $mimeType,
+            'buffer' => base64_encode($contents),
+        ];
     }
 
     /**
