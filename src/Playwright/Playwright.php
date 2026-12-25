@@ -347,6 +347,8 @@ final class Playwright
                         ]
                     );
 
+                    $preLaunchedBrowserGuid = null;
+
                     /** @var array{method: string|null, params: array{type: string|null, guid: string, initializer: array{name: string|null, preLaunchedBrowser?: array{guid: string}}}} $message */
                     foreach ($response as $message) {
                         if (
@@ -356,9 +358,7 @@ final class Playwright
                             && $message['params']['type'] === 'Playwright'
                             && isset($message['params']['initializer']['preLaunchedBrowser'])
                         ) {
-                            self::$browserTypes[$browser]->prelaunch(
-                                $message['params']['initializer']['preLaunchedBrowser']['guid'],
-                            );
+                            $preLaunchedBrowserGuid = $message['params']['initializer']['preLaunchedBrowser']['guid'];
                         }
 
                         if (
@@ -376,6 +376,10 @@ final class Playwright
                                 self::$userAgent
                             );
                         }
+                    }
+
+                    if ($preLaunchedBrowserGuid !== null) {
+                        self::$browserTypes[$browser]->prelaunch($preLaunchedBrowserGuid);
                     }
 
                     return self::$browserTypes[$browser];
