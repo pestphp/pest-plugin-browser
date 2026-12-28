@@ -98,6 +98,19 @@ final class JavaScriptSerializer
      */
     public static function parseValue(mixed $value): mixed
     {
+        $references = [];
+
+        return self::parseValueWithReferences($value, $references);
+    }
+
+    /**
+     * Playwright sends an array or object once with an `id`, and every later occurrence as a `ref` to that `id`.
+     * A `ref` to one that is still being parsed is a cycle, which a PHP array can't represent, so it becomes null.
+     *
+     * @param  array<int, mixed>  $references  The arrays and objects parsed so far, by their `id`.
+     */
+    private static function parseValueWithReferences(mixed $value, array &$references): mixed
+    {
         if (! is_array($value)) {
             return $value;
         }
@@ -112,6 +125,8 @@ final class JavaScriptSerializer
          *      d?: string, // date in ISO 8601 format
          *      a?: array<mixed>, // array
          *      o?: array<array{ k: string, v: mixed }>, // object
+         *      id?: int, // identifier of an array or object
+         *      ref?: int, // identifier of an array or object sent earlier
          *  }  $value
          */
         // Handle primitive values
@@ -146,16 +161,34 @@ final class JavaScriptSerializer
             return new DateTimeImmutable($value['d']);
         }
 
+        // Handle repeated arrays and objects
+        if (isset($value['ref'])) {
+            return $references[$value['ref']] ?? null;
+        }
+
         // Handle arrays
         if (isset($value['a'])) {
-            return array_map(self::parseValue(...), $value['a']);
+            $result = [];
+            foreach ($value['a'] as $item) {
+                $result[] = self::parseValueWithReferences($item, $references);
+            }
+
+            if (isset($value['id'])) {
+                $references[$value['id']] = $result;
+            }
+
+            return $result;
         }
 
         // Handle objects
         if (isset($value['o'])) {
             $result = [];
             foreach ($value['o'] as $item) {
-                $result[$item['k']] = self::parseValue($item['v']);
+                $result[$item['k']] = self::parseValueWithReferences($item['v'], $references);
+            }
+
+            if (isset($value['id'])) {
+                $references[$value['id']] = $result;
             }
 
             return $result;
