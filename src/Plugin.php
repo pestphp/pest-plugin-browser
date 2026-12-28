@@ -7,8 +7,10 @@ namespace Pest\Browser;
 use Error;
 use Pest\Browser\Enums\BrowserType;
 use Pest\Browser\Enums\ColorScheme;
+use Pest\Browser\Enums\TraceMode;
 use Pest\Browser\Exceptions\BrowserNotSupportedException;
 use Pest\Browser\Exceptions\OptionNotSupportedInParallelException;
+use Pest\Browser\Exceptions\TraceModeNotSupportedException;
 use Pest\Browser\Filters\UsesBrowserTestCaseMethodFilter;
 use Pest\Browser\Playwright\Playwright;
 use Pest\Browser\Playwright\Tracing;
@@ -56,11 +58,16 @@ final class Plugin implements Bootable, HandlesArguments, Terminable // @pest-ar
             /** @var TestStatus $status */
             $status = $this->status(); // @phpstan-ignore-line
 
-            if (Playwright::shouldDebugAssertions() && ($status->isFailure() || $status->isError()) && Playwright::hasContexts()) {
+            $failed = $status->isFailure() || $status->isError();
+
+            if (Playwright::shouldDebugAssertions() && $failed && Playwright::hasContexts()) {
                 Execution::instance()->debug($status);
             }
 
-            Tracing::stopAll(save: $status->isFailure() || $status->isError());
+            Tracing::stopAll(
+                save: Playwright::shouldSaveTrace($failed),
+                failed: $failed,
+            );
 
             ServerManager::instance()->http()->flush();
 
@@ -71,7 +78,7 @@ final class Plugin implements Bootable, HandlesArguments, Terminable // @pest-ar
     /**
      * Handles the arguments passed to the plugin.
      *
-     * @param  array<int, string>  $arguments}
+     * @param  array<int, string>  $arguments
      */
     public function handleArguments(array $arguments): array
     {
@@ -100,9 +107,7 @@ final class Plugin implements Bootable, HandlesArguments, Terminable // @pest-ar
         }
 
         if ($this->hasArgument('--trace', $arguments)) {
-            Playwright::setShouldTrace();
-
-            $arguments = $this->popArgument('--trace', $arguments);
+            $arguments = $this->handleTraceArgument($arguments);
         }
 
         if ($this->hasArgument('--dark', $arguments)) {
@@ -180,7 +185,7 @@ final class Plugin implements Bootable, HandlesArguments, Terminable // @pest-ar
 
                 // Only browser tests clean up the traces of previous runs, so they are reported only when they ran.
                 if (self::$booted && Playwright::shouldTrace()) {
-                    TraceReporter::report(Playwright::shouldOpenTraces());
+                    TraceReporter::report(Playwright::shouldOpenTraces(), Playwright::traceMode());
                 }
             }
         } catch (Error $e) {
@@ -190,6 +195,74 @@ final class Plugin implements Bootable, HandlesArguments, Terminable // @pest-ar
 
             throw $e;
         }
+    }
+
+    /**
+     * Parses and removes all `--trace` arguments, applying the resolved trace mode.
+     *
+     * @param  array<int, string>  $arguments
+     * @return array<int, string>
+     */
+    private function handleTraceArgument(array $arguments): array
+    {
+        ['remaining' => $remaining, 'modes' => $modes] = $this->parseTraceArguments($arguments);
+
+        foreach ($modes as $mode) {
+            Playwright::setShouldTrace(mode: $mode);
+        }
+
+        return $remaining;
+    }
+
+    /**
+     * Parses and removes all `--trace` arguments, returning the remaining arguments and parsed modes.
+     *
+     * @param  array<int, string>  $arguments
+     * @return array{remaining: array<int, string>, modes: array<int, TraceMode|null>}
+     */
+    private function parseTraceArguments(array $arguments): array
+    {
+        $arguments = array_values($arguments);
+        $remaining = [];
+        $modes = [];
+        $count = count($arguments);
+
+        for ($i = 0; $i < $count; $i++) {
+            $argument = $arguments[$i];
+
+            if ($argument === '--trace') {
+                $next = $arguments[$i + 1] ?? null;
+                $parsed = $next !== null ? TraceMode::tryFrom($next) : null;
+
+                if ($parsed instanceof TraceMode) {
+                    $modes[] = $parsed;
+                    $i++;
+
+                    continue;
+                }
+
+                $modes[] = null;
+
+                continue;
+            }
+
+            if (str_starts_with($argument, '--trace=')) {
+                $value = mb_substr($argument, mb_strlen('--trace='));
+                $modes[] = TraceMode::tryFrom($value) ?? throw new TraceModeNotSupportedException(
+                    'The specified trace mode is not supported. Supported modes are: '.
+                    implode(', ', array_map(fn (TraceMode $mode): string => $mode->value, TraceMode::cases())).'.'
+                );
+
+                continue;
+            }
+
+            $remaining[] = $argument;
+        }
+
+        return [
+            'remaining' => $remaining,
+            'modes' => $modes,
+        ];
     }
 
     /**
@@ -208,7 +281,15 @@ final class Plugin implements Bootable, HandlesArguments, Terminable // @pest-ar
             $forwarded = ['--browser', $arguments[$index + 1]];
         }
 
-        foreach (['--trace', '--dark', '--light'] as $flag) {
+        if ($this->hasArgument('--trace', $arguments)) {
+            ['modes' => $modes] = $this->parseTraceArguments($arguments);
+
+            foreach ($modes as $mode) {
+                $forwarded[] = $mode instanceof TraceMode ? '--trace='.$mode->value : '--trace';
+            }
+        }
+
+        foreach (['--dark', '--light'] as $flag) {
             if ($this->hasArgument($flag, $arguments)) {
                 $forwarded[] = $flag;
             }
