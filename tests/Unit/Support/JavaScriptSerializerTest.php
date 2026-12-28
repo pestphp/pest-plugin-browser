@@ -197,6 +197,59 @@ it('parses nested structures correctly', function (): void {
     expect($result['user']['hobbies'])->toBe(['reading', 'coding']);
 });
 
+it('parses references to repeated objects and arrays as copies', function (): void {
+    $value = [
+        'a' => [
+            ['o' => [['k' => 'a', 'v' => ['n' => 1]]], 'id' => 2],
+            ['ref' => 2],
+            ['a' => [['n' => 1], ['n' => 2]], 'id' => 3],
+            ['o' => [['k' => 'list', 'v' => ['ref' => 3]]], 'id' => 4],
+        ],
+        'id' => 1,
+    ];
+
+    expect(JavaScriptSerializer::parseValue($value))->toBe([
+        ['a' => 1],
+        ['a' => 1],
+        [1, 2],
+        ['list' => [1, 2]],
+    ]);
+});
+
+it('parses circular references as null', function (): void {
+    $value = [
+        'o' => [
+            ['k' => 'name', 'v' => ['s' => 'menu']],
+            ['k' => 'children', 'v' => ['a' => [
+                ['o' => [
+                    ['k' => 'name', 'v' => ['s' => 'item']],
+                    ['k' => 'parent', 'v' => ['ref' => 1]],
+                ], 'id' => 3],
+            ], 'id' => 2]],
+        ],
+        'id' => 1,
+    ];
+
+    expect(JavaScriptSerializer::parseValue($value))->toBe([
+        'name' => 'menu',
+        'children' => [
+            ['name' => 'item', 'parent' => null],
+        ],
+    ]);
+});
+
+it('parses an object with a key named ref as data', function (): void {
+    $value = ['o' => [['k' => 'ref', 'v' => ['n' => 2]]], 'id' => 1];
+
+    expect(JavaScriptSerializer::parseValue($value))->toBe(['ref' => 2]);
+});
+
+it('does not share references between calls', function (): void {
+    JavaScriptSerializer::parseValue(['a' => [['n' => 1]], 'id' => 1]);
+
+    expect(JavaScriptSerializer::parseValue(['a' => [['ref' => 1]], 'id' => 2]))->toBe([null]);
+});
+
 it('serializes DateTimeImmutable objects correctly', function (): void {
     $date = new DateTimeImmutable('2023-01-01T12:00:00Z');
     $result = JavaScriptSerializer::serializeValue($date);
