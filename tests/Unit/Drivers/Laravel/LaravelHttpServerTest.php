@@ -91,6 +91,29 @@ it('serves responses without compressing them', function (): void {
     }
 });
 
+it('passes QUERY requests to the app', function (string $body): void {
+    Route::get('/', fn (): string => '');
+    Route::match(['QUERY'], '/search', fn (Request $request): array => [
+        'method' => $request->method(),
+        'term' => $request->input('term'),
+    ])->withoutMiddleware('web');
+
+    $result = visit('/')->script("fetch('/search', { method: 'QUERY', {$body} }).then((response) => response.json())");
+
+    expect($result)->toBe(['method' => 'QUERY', 'term' => 'pest']);
+})->with([
+    'JSON' => 'headers: { "Content-Type": "application/json" }, body: JSON.stringify({ term: "pest" })',
+    'form data' => 'body: new URLSearchParams({ term: "pest" })',
+]);
+
+it('leaves methods without a route to the app', function (): void {
+    Route::get('/', fn (): string => '');
+
+    $status = visit('/')->script("fetch('/', { method: 'QUERY' }).then((response) => response.status)");
+
+    expect($status)->toBe(405);
+});
+
 it('serves empty JS files', function (): void {
     @file_put_contents(public_path('empty.js'), '');
 

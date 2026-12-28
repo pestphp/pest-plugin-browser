@@ -120,6 +120,7 @@ final class LaravelHttpServer implements HttpServer
         $this->socket = $server = SocketHttpServer::createForDirectAccess(
             logger: $logger = new NullLogger(),
             enableCompression: false,
+            allowedMethods: null,
             httpDriverFactory: new DefaultHttpDriverFactory(
                 logger: $logger,
                 bodySizeLimit: 64 * 1024 * 1024,
