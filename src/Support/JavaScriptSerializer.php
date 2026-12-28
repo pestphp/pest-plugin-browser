@@ -105,6 +105,7 @@ final class JavaScriptSerializer
 
     /**
      * Playwright sends an array or object once with an `id`, and every later occurrence as a `ref` to that `id`.
+     * A `ref` to one that is still being parsed is a cycle, which a PHP array can't represent, so it becomes null.
      *
      * @param  array<int, mixed>  $references  The arrays and objects parsed so far, by their `id`.
      */
@@ -162,7 +163,6 @@ final class JavaScriptSerializer
 
         // Handle repeated arrays and objects
         if (isset($value['ref'])) {
-            // One that is still being parsed contains itself, which a PHP array can't represent.
             return $references[$value['ref']] ?? null;
         }
 
