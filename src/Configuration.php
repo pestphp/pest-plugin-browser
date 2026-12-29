@@ -137,6 +137,18 @@ final readonly class Configuration
     }
 
     /**
+     * Sets extra options for the browser launch, such as `args` or `ignoreDefaultArgs`.
+     *
+     * @param  array<string, mixed>  $options
+     */
+    public function launchOptions(array $options): self
+    {
+        Playwright::setLaunchOptions($options);
+
+        return $this;
+    }
+
+    /**
      * Sets the host for the server.
      */
     public function withHost(?string $host): self

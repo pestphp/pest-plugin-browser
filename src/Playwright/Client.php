@@ -79,6 +79,7 @@ final class Client
             $browser = Playwright::defaultBrowserType()->toPlaywrightName();
 
             $launchOptions = json_encode([
+                ...Playwright::launchOptions(),
                 'headless' => Playwright::isHeadless(),
                 'slowMo' => Playwright::slowMo(),
                 'ignoreHTTPSErrors' => true,

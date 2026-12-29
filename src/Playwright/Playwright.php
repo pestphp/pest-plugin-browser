@@ -85,6 +85,13 @@ final class Playwright
     private static ?string $userAgent = null;
 
     /**
+     * Extra options for the browser launch, such as `args` or `ignoreDefaultArgs`.
+     *
+     * @var array<string, mixed>
+     */
+    private static array $launchOptions = [];
+
+    /**
      * The default host.
      */
     private static ?string $host = null;
@@ -193,6 +200,26 @@ final class Playwright
     public static function setUserAgent(string $userAgent): void
     {
         self::$userAgent = $userAgent;
+    }
+
+    /**
+     * Set extra options for the browser launch.
+     *
+     * @param  array<string, mixed>  $options
+     */
+    public static function setLaunchOptions(array $options): void
+    {
+        self::$launchOptions = $options;
+    }
+
+    /**
+     * Get the extra options for the browser launch.
+     *
+     * @return array<string, mixed>
+     */
+    public static function launchOptions(): array
+    {
+        return self::$launchOptions;
     }
 
     /**
