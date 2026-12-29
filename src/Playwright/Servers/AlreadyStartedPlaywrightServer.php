@@ -6,6 +6,7 @@ namespace Pest\Browser\Playwright\Servers;
 
 use JsonException;
 use Pest\Browser\Contracts\PlaywrightServer;
+use Pest\Plugins\Parallel;
 use RuntimeException;
 
 /**
@@ -13,6 +14,11 @@ use RuntimeException;
  */
 final readonly class AlreadyStartedPlaywrightServer implements PlaywrightServer
 {
+    /**
+     * The name of the global that hands the running server to the parallel workers.
+     */
+    private const string PARALLEL_SERVER_GLOBAL = 'BROWSER_SERVER';
+
     /**
      * Creates a new already started playwright server instance.
      */
@@ -30,16 +36,18 @@ final readonly class AlreadyStartedPlaywrightServer implements PlaywrightServer
      */
     public static function fromPersisted(): self
     {
-        $path = self::path();
+        $stateFile = self::stateFile();
 
-        $path = file_get_contents($path);
+        $data = $stateFile === null
+            ? Parallel::getGlobal(self::PARALLEL_SERVER_GLOBAL)
+            : file_get_contents($stateFile);
 
-        if ($path === false) {
-            throw new RuntimeException('Could not read Playwright server data from file.');
+        if (! is_string($data)) {
+            throw new RuntimeException('Could not read the persisted Playwright server data.');
         }
 
         // @phpstan-ignore-next-line
-        ['host' => $host, 'port' => $port] = json_decode($path, true, 512, JSON_THROW_ON_ERROR);
+        ['host' => $host, 'port' => $port] = json_decode($data, true, 512, JSON_THROW_ON_ERROR);
 
         assert(is_string($host) && is_numeric($port), 'Invalid Playwright server data persisted.');
 
@@ -55,28 +63,36 @@ final readonly class AlreadyStartedPlaywrightServer implements PlaywrightServer
      */
     public static function persist(string $host, int $port): void
     {
-        $data = [
+        $data = json_encode([
             'host' => $host,
             'port' => $port,
-        ];
+        ], JSON_THROW_ON_ERROR);
 
-        $path = self::path();
+        $stateFile = self::stateFile();
 
-        if (! file_exists(dirname($path))) {
-            mkdir(dirname($path), 0755, true);
+        if ($stateFile === null) {
+            Parallel::setGlobal(self::PARALLEL_SERVER_GLOBAL, $data);
+
+            return;
         }
 
-        file_put_contents($path, json_encode($data, JSON_THROW_ON_ERROR));
+        if (! file_exists(dirname($stateFile))) {
+            mkdir(dirname($stateFile), 0755, true);
+        }
+
+        file_put_contents($stateFile, $data);
     }
 
     /**
-     * Marks the Playwright server a stopped by removing the persisted state file.
+     * Marks the Playwright server a stopped by removing the persisted state file, if there is one.
      */
     public static function markAsStopped(): void
     {
-        $path = self::path();
+        $stateFile = self::stateFile();
 
-        @unlink($path);
+        if ($stateFile !== null) {
+            @unlink($stateFile);
+        }
     }
 
     /**
@@ -112,18 +128,14 @@ final readonly class AlreadyStartedPlaywrightServer implements PlaywrightServer
     }
 
     /**
-     * Returns the state file of the Playwright server. Defaults to a file shared by
-     * the whole package; set "PEST_BROWSER_STATE_FILE" to give a test run its own,
-     * so that concurrent runs in one checkout don't overwrite or delete each other's state.
+     * Returns the state file set in "PEST_BROWSER_STATE_FILE", if any. Without one, the server
+     * travels in the environment of the workers, which belongs to a single test run: neither a run
+     * beside this one nor a run started inside of it can overwrite or remove what they read.
      */
-    private static function path(): string
+    private static function stateFile(): ?string
     {
         $path = getenv('PEST_BROWSER_STATE_FILE');
 
-        if (is_string($path) && $path !== '') {
-            return $path;
-        }
-
-        return dirname(__DIR__, 3).'/.temp/playwright-server.json';
+        return is_string($path) && $path !== '' ? $path : null;
     }
 }
